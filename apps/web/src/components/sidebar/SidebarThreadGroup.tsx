@@ -79,7 +79,6 @@ interface Outline {
   readonly group: ThreadGroup;
   readonly root: Thread | undefined;
   readonly rootKey: string | undefined;
-  readonly rootActive: boolean;
   readonly members: readonly Thread[];
   /** The Settled page lists only some of the group's loaded settled threads. */
   readonly partial: boolean;
@@ -167,11 +166,11 @@ function sidebarOutlines(
       const rootIndex = group.rootThreadId
         ? members.findIndex((member) => member.id === group.rootThreadId)
         : -1;
+      if (rootIndex !== -1 && members.length === 1) continue;
       const outline = {
         id,
         root: members[rootIndex],
         rootKey: keys[rootIndex],
-        rootActive: keys[rootIndex] === activeKey,
         group: icon ? { ...group, icon } : group,
         section,
         members,
@@ -242,7 +241,7 @@ export function useSidebarOutlines(input: {
       [...outlines.values()].map((outline) => [outline.group.id, outline]),
     ),
     toggleGroup,
-    // Match the heading's position even when a worker was most recently active.
+    // Match the visible parent-first order, even when a teammate was active more recently.
     orderedThreadKeys: threadKeys.flatMap((key) => {
       const outline = outlines.get(key);
       if (!outline?.rootKey) return outline?.collapsed && key !== routeKey ? [] : [key];
@@ -268,7 +267,6 @@ export function SidebarThreadGroup(props: {
   draggable: boolean;
   /** The drag left the list, so the heading stays in place. */
   contextDrag: boolean;
-  onOpen: (thread: Thread) => void;
   onToggle: () => void;
   onSettle: () => void;
   timestampFormat: TimestampFormat;
@@ -282,8 +280,6 @@ export function SidebarThreadGroup(props: {
 }) {
   const gt = useGT();
   const { group, active, collapsed, members, id, section } = props.outline;
-  const root = props.outline.root;
-  const title = root?.title || group.name;
   const settled = section === "settled";
   const snoozed = section === "snoozed";
   // Pinning promotes snoozed and settled threads, so those sections do not offer it.
@@ -401,40 +397,25 @@ export function SidebarThreadGroup(props: {
         setMenuOpen(true);
       }}
     >
-      {root && (
-        <button
-          type="button"
-          aria-label={gt`Toggle group ${{ name: title }}`}
-          aria-expanded={!collapsed}
-          onClick={props.onToggle}
-          className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md hover:bg-sidebar-row-hover"
-        >
-          <ChevronDownIcon className={cn("size-3 text-icon-muted", collapsed && "-rotate-90")} />
-        </button>
-      )}
       <button
         type="button"
-        aria-current={props.outline.rootActive ? "page" : undefined}
         data-sidebar-row={id}
         data-sidebar-parent={
           section === "active" || section === "pinned" ? undefined : `shelf:${section}`
         }
         aria-expanded={!collapsed}
-        onClick={root ? () => props.onOpen(root) : props.onToggle}
+        onClick={props.onToggle}
         className={cn(
           // The count ends where the rows' status icons end. A touch screen shows the menu button beside it.
           "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md ps-1.5 pe-2.5 any-pointer-coarse:pe-9 text-left text-sm font-medium outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-          props.outline.rootActive && "bg-sidebar-row-active",
           active
             ? "text-sidebar-foreground"
             : "text-sidebar-foreground/75 hover:text-sidebar-foreground",
         )}
       >
-        {!root && (
-          <ChevronDownIcon
-            className={cn("size-3 shrink-0 text-icon-muted", collapsed && "-rotate-90")}
-          />
-        )}
+        <ChevronDownIcon
+          className={cn("size-3 shrink-0 text-icon-muted", collapsed && "-rotate-90")}
+        />
         {group.icon ? <ThreadGroupIcon icon={group.icon} className="size-4 shrink-0" /> : null}
         <SharedTooltipTrigger
           render={
@@ -442,18 +423,18 @@ export function SidebarThreadGroup(props: {
               ref={(name) => {
                 if (name === null) return;
                 return observeResize(name, () =>
-                  setCutOffName(name.scrollWidth > name.clientWidth ? title : null),
+                  setCutOffName(name.scrollWidth > name.clientWidth ? group.name : null),
                 );
               }}
               className="min-w-0 flex-1 truncate"
-              dir={textDirection(title)}
+              dir={textDirection(group.name)}
             />
           }
-          label={title}
+          label={group.name}
           align="start"
-          disabled={cutOffName !== title || isDragging || menuOpen}
+          disabled={cutOffName !== group.name || isDragging || menuOpen}
         >
-          {title}
+          {group.name}
         </SharedTooltipTrigger>
         {sharedWake ? (
           <span className="flex shrink-0 items-center gap-1 text-xs font-normal text-info-foreground">

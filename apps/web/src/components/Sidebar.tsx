@@ -2478,6 +2478,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const outline = outlines.get(key);
         if (!outline) return [{ kind: "thread", key, section }];
         const group = outline.group.id;
+        if (outline.rootKey) {
+          // Use the first slot for the parent even when a teammate was active more recently.
+          const rows: SidebarListItem[] = [];
+          if (outline.members[0] === thread)
+            rows.push({ kind: "thread", key: outline.rootKey, section, group });
+          if (key !== outline.rootKey)
+            rows.push({
+              kind: "thread",
+              key,
+              section,
+              group,
+              ...(outline.collapsed ? { hidden: true } : {}),
+            });
+          return rows;
+        }
         return [
           ...(outline.members[0] === thread
             ? [
@@ -2495,14 +2510,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             key,
             section,
             group,
-            // The root already appears in the heading. Ordinary groups keep the open row visible.
-            ...((
-              outline.root
-                ? outline.root === thread || outline.collapsed
-                : outline.collapsed && key !== routeRowThreadKey
-            )
-              ? { hidden: true }
-              : {}),
+            // A collapsed group keeps the open thread's row, so the user can see where they are.
+            ...(outline.collapsed && key !== routeRowThreadKey ? { hidden: true } : {}),
           },
         ];
       });
@@ -4065,15 +4074,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       const isCard =
                         section === "active" || section === "pinned" || section === "working";
                       const outline = outlines.get(threadKey);
-                      const rowVariant = outline
-                        ? "outline"
-                        : folderRow
-                          ? folderRowsMultiline
-                            ? "folder-multiline"
-                            : "folder"
-                          : isCard
-                            ? "card"
-                            : "slim";
+                      const parent = outline?.rootKey === threadKey ? outline : undefined;
+                      const rowVariant =
+                        outline && !parent
+                          ? "outline"
+                          : folderRow
+                            ? folderRowsMultiline
+                              ? "folder-multiline"
+                              : "folder"
+                            : isCard
+                              ? "card"
+                              : "slim";
                       return (
                         <MemoSortableThreadRow
                           key={threadKey}
@@ -4086,6 +4097,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           }
                           thread={thread}
                           variant={rowVariant}
+                          disclosure={
+                            parent ? (
+                              <button
+                                type="button"
+                                aria-label={gt`Toggle group ${{ name: thread.title }}`}
+                                aria-expanded={!parent.collapsed}
+                                onClick={() => toggleGroup(section, parent.group.id)}
+                                className="absolute start-0 top-1/2 flex size-6 -translate-y-1/2 items-center justify-center rounded-md text-icon-muted hover:bg-sidebar-row-hover"
+                              >
+                                <ChevronDownIcon
+                                  className={cn("size-3", parent.collapsed && "-rotate-90")}
+                                />
+                              </button>
+                            ) : undefined
+                          }
                           lastInGroup={
                             outline?.collapsed === true ||
                             (outline?.members.at(-1) === outline?.root
@@ -4106,7 +4132,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           layout={rowLayout}
                           section={section}
                           navigationParent={
-                            outline?.id ??
+                            (parent ? undefined : (outline?.rootKey ?? outline?.id)) ??
                             folderRow ??
                             (section === "working" || section === "snoozed" || section === "settled"
                               ? `shelf:${section}`
@@ -4235,9 +4261,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               for (const member of outline.members)
                                 attemptUnsnooze(scopeThreadRef(member.environmentId, member.id));
                             }}
-                            onOpen={(root) =>
-                              navigateToThread(scopeThreadRef(root.environmentId, root.id))
-                            }
                             onToggle={() => toggleGroup(outline.section, outline.group.id)}
                             onSettle={() => {
                               if (!checkThreadOperations(outline.members, true, messages)) return;
