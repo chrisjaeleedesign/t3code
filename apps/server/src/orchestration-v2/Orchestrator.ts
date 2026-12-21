@@ -11349,7 +11349,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }),
         runtimeMode: command.runtimeMode,
         interactionMode: command.interactionMode,
-        ...(command.workspaceStrategy === undefined ? {} : { branch: null, worktreePath: null }),
+        ...(command.targetProjectId === undefined ? {} : { projectId: command.targetProjectId }),
+        ...(command.workspaceStrategy === undefined && command.targetProjectId === undefined
+          ? {}
+          : { branch: null, worktreePath: null, branchPullRequest: null }),
       };
       const task: OrchestrationV2Subagent = {
         id: taskNodeId,

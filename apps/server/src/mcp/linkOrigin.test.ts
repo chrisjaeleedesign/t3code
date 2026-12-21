@@ -53,6 +53,7 @@ import * as PeerLinks from "../peer/PeerLinks.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
@@ -186,7 +187,26 @@ const makeTestLayer = () => {
     }),
   );
   return Layer.mergeAll(
-    McpHttpServer.layerOrchestratorToolkit,
+    McpHttpServer.layerOrchestratorToolkit.pipe(
+      Layer.provide(ProviderAdapterRegistry.layerFromAdapters([adapter])),
+      Layer.provide(
+        ProviderRegistryMock.layer([
+          {
+            instanceId,
+            driver: adapter.driver,
+            enabled: true,
+            installed: true,
+            version: "test",
+            status: "ready",
+            auth: { status: "authenticated" },
+            checkedAt: "2026-10-18T00:00:00.000Z",
+            models: [{ slug: "gpt-5", name: "gpt-5", isCustom: false, capabilities: null }],
+            slashCommands: [],
+            skills: [],
+          },
+        ]),
+      ),
+    ),
     McpHttpServer.layerThreadToolkit,
     McpHttpServer.layerProjectRegistration,
   ).pipe(
@@ -459,6 +479,76 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       // Reads are not fenced.
       const read = yield* call(laptop, "t3_thread_read", { threadId: users });
       assert.equal(read.isError, false);
+    }),
+  );
+
+  it.effect("delegates into another local project without inheriting the caller's checkout", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const parent = ThreadId.make("thread:local-parent");
+      const source = ProjectId.make("project:local-parent");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create:local-parent"),
+        threadId: parent,
+        projectId: source,
+        title: "Design checkout",
+        modelSelection: { instanceId, model: "gpt-5" },
+        runtimeMode: "auto",
+        interactionMode: "default",
+        branch: "checkout",
+        worktreePath: "/p/checkout",
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("start:local-parent"),
+        threadId: parent,
+        messageId: MessageId.make("message:local-parent"),
+        text: "Check the copy.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      const scope: McpInvocationContext.McpInvocationScope = {
+        environmentId: boxEnvironmentId,
+        requestNamespace: "session:local-parent",
+        thread: { threadId: parent, providerSessionId: "session", providerInstanceId: instanceId },
+        client: undefined,
+        capabilities: new Set(["orchestration"]),
+        issuedAt: 0,
+      };
+      const input = { task: "Write copy", target: { projectId }, clientRequestId: "writer" };
+      const result = yield* call(scope, "delegate_task", input);
+      assert.equal(result.isError, false, JSON.stringify(result.content));
+      const childId = (result.structuredContent as { childThreadId: ThreadId }).childThreadId;
+      const child = (yield* orchestrator.getThreadProjection(childId)).thread;
+      assert.equal(child.projectId, projectId);
+      assert.equal(child.lineage.parentThreadId, parent);
+      assert.isNull(child.branch);
+      assert.isNull(child.worktreePath);
+      const retry = yield* call(scope, "delegate_task", input);
+      assert.equal((retry.structuredContent as { childThreadId: ThreadId }).childThreadId, childId);
+      const nested = yield* call(
+        { ...scope, thread: { ...scope.thread!, threadId: childId } },
+        "delegate_task",
+        { task: "Send it back", target: { projectId: source } },
+      );
+      assert.equal(failureCode(nested), "invalid_request");
+      assert.include(JSON.stringify(nested.content), "owning thread");
+      const missing = yield* call(scope, "delegate_task", {
+        task: "Check the copy",
+        target: { projectId: "project:missing" },
+      });
+      assert.equal(failureCode(missing), "invalid_request");
+      const isolated = yield* call(scope, "delegate_task", {
+        ...input,
+        clientRequestId: "other",
+        isolation: "worktree",
+      });
+      assert.equal(failureCode(isolated), "invalid_request");
     }),
   );
 
