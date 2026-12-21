@@ -21,7 +21,7 @@ describe("buildCodexAdditionalContext", () => {
     }
     for (const cwd of [root, root + "/staff/chief-of-staff", root + "/staff/writer"]) {
       const entries = Object.values(context(cwd, root));
-      NodeAssert.ok(entries.some(({ value }) => value.includes("assignment owner")));
+      NodeAssert.ok(entries.some(({ value }) => value.includes("project AGENTS.md")));
       for (const { value } of entries) {
         NodeAssert.ok(Buffer.byteLength(value) <= CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES);
       }

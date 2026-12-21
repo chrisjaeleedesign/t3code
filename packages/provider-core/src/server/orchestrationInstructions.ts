@@ -19,7 +19,7 @@ export const STAFF_ROLES = [
   "mechatronics-engineer",
 ];
 
-const STAFF_HANDOFF = ` Exception for this staff workspace: the user authorizes the assignment owner to open one \`t3_thread_launch\` thread per needed specialist without asking again. Use \`t3_project_list\` to verify the destination is another role in the same environment at <staff root>/staff/<role> (${STAFF_ROLES.join(", ")}). Only delegate work outside your role. Respect requests to work alone. Identify handoffs as delegated assignments and include the owner thread. Recipients report back to the owner and cannot open further threads. Reuse the same thread for follow-ups. If the destination is ambiguous, ask.`;
+const STAFF_HANDOFF = ` Exception for this staff workspace: follow the project AGENTS.md for who may bring in teammates and when, using \`t3_thread_launch\` for authorized handoffs. Use \`t3_project_list\` to verify the destination is another role in the same environment at <staff root>/staff/<role> (${STAFF_ROLES.join(", ")}). Respect requests to work alone. Identify handoffs as delegated assignments and include the owner thread. Report back to the owner. Reuse the same thread for follow-ups. If the destination is ambiguous, ask.`;
 
 export interface T3CodeOrchestrationOptions {
   readonly themeRouting?: boolean;

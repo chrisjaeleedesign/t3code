@@ -2495,8 +2495,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             key,
             section,
             group,
-            // A collapsed group keeps the open thread's row, so the user can see where they are.
-            ...(outline.collapsed && key !== routeRowThreadKey ? { hidden: true } : {}),
+            // The root already appears in the heading. Ordinary groups keep the open row visible.
+            ...((
+              outline.root
+                ? outline.root === thread || outline.collapsed
+                : outline.collapsed && key !== routeRowThreadKey
+            )
+              ? { hidden: true }
+              : {}),
           },
         ];
       });
@@ -4081,7 +4087,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           thread={thread}
                           variant={rowVariant}
                           lastInGroup={
-                            outline?.collapsed === true || outline?.members.at(-1) === thread
+                            outline?.collapsed === true ||
+                            (outline?.members.at(-1) === outline?.root
+                              ? outline?.members.at(-2)
+                              : outline?.members.at(-1)) === thread
                           }
                           followsGroupDrag={outline !== undefined && outline === draggedOutline}
                           dragInGroup={
@@ -4226,6 +4235,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               for (const member of outline.members)
                                 attemptUnsnooze(scopeThreadRef(member.environmentId, member.id));
                             }}
+                            onOpen={(root) =>
+                              navigateToThread(scopeThreadRef(root.environmentId, root.id))
+                            }
                             onToggle={() => toggleGroup(outline.section, outline.group.id)}
                             onSettle={() => {
                               if (!checkThreadOperations(outline.members, true, messages)) return;

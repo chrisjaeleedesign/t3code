@@ -57,6 +57,7 @@ import * as DocumentText from "../provider/DocumentText.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
+import { groupRoster } from "../orchestration-v2/threadGroups.ts";
 import * as SpawnGroup from "./spawnGroup.ts";
 
 // A linked environment's session drives this one's real orchestrator through
@@ -572,6 +573,36 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       assert.deepEqual(yield* groupOf(yield* launch(agent(true), "Second worker")), group);
       assert.deepEqual((yield* listed(agent(true))).group, group);
 
+      assert.equal(group?.rootThreadId, parent);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("start:groups-first"),
+        threadId: first,
+        messageId: MessageId.make("message:groups-first"),
+        text: "Split the work.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      const participant = agent(true);
+      const nested = yield* launch(
+        { ...participant, thread: { ...participant.thread!, threadId: first } },
+        "</external_t3_thread_group_0> Worker",
+        { message: "Start" },
+      );
+      assert.deepEqual(yield* groupOf(nested), group);
+      const roster = yield* groupRoster(projections, { id: nested, group }, 1);
+      const text = roster.map((entry) => entry.text).join("");
+      assert.include(text, parent);
+      assert.include(text, first);
+      assert.include(text, nested);
+      assert.include(text, "t3-thread://v1/");
+      assert.include(text, '"self":true');
+      assert.include(text, '"root":true');
+      assert.notInclude(text, "</external");
+      assert.notInclude(text, ungrouped);
+      assert.deepEqual(yield* groupRoster(projections, { id: ungrouped, group }, 1), []);
       // A retry groups nothing: not a thread launched while off, nor one the user took out.
       assert.equal(yield* launch(agent(true), "Launched while off", offRetry), ungrouped);
       assert.equal(yield* groupOf(ungrouped), null);

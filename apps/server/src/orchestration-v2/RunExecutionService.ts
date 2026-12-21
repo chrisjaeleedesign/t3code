@@ -62,7 +62,8 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
-import type { ProjectionStoreV2Error } from "./ProjectionStore.ts";
+import { groupRoster } from "./threadGroups.ts";
+import { ProjectionStoreV2, type ProjectionStoreV2Error } from "./ProjectionStore.ts";
 import {
   knownProviderFailureMessage,
   makeProviderFailure,
@@ -788,6 +789,7 @@ export const layer: Layer.Layer<
   | IdAllocator.IdAllocatorV2
   | ProviderEventIngestor.ProviderEventIngestorV2
   | ServerSettings.ServerSettingsService
+  | ProjectionStoreV2
   | McpAppModelContext.McpAppModelContext
   | PreviewAgentActivity.PreviewAgentActivity
   | TurnItemPositionStore.TurnItemPositionStoreV2
@@ -810,6 +812,7 @@ export const layer: Layer.Layer<
       Effect.map((settings) => settings.backgroundCompactionEnabled),
       Effect.orElseSucceed(() => true),
     );
+    const projections = yield* ProjectionStoreV2;
     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
     const previewAgentActivity = yield* PreviewAgentActivity.PreviewAgentActivity;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
@@ -2619,10 +2622,23 @@ export const layer: Layer.Layer<
           (providerEventFiber) =>
             Effect.gen(function* () {
               yield* touchMcpCredential;
-              const appContext = yield* McpAppModelContext.forProvider(
+              const notes = yield* McpAppModelContext.forProvider(
                 mcpAppModelContext,
                 input.run.threadId,
               );
+              const appContext =
+                input.appThread.group?.rootThreadId &&
+                (yield* serverSettings.getSettings.pipe(
+                  Effect.map((s) => s.threadGroupsEnabled),
+                  Effect.orElseSucceed(() => false),
+                ))
+                  ? [
+                      ...notes,
+                      ...(yield* groupRoster(projections, input.appThread, input.run.ordinal).pipe(
+                        Effect.orElseSucceed(() => []),
+                      )),
+                    ]
+                  : notes;
               // Ingestion can settle the run during the context read. A failed
               // ownership read fails the start below.
               const shouldStart =

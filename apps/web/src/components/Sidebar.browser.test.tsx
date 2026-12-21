@@ -1457,7 +1457,11 @@ describe("sidebar thread group collapse", () => {
     window.localStorage.setItem("t3code:sidebar:snoozed-expanded", "true");
 
     const proj = project("t3code");
-    const group = { id: "shared-group", name: "Shared Group" };
+    const group = {
+      id: "shared-group",
+      name: "Shared Group",
+      rootThreadId: ThreadId.make("active-2"),
+    };
     const thread = (id: string, snoozed: boolean) =>
       makeThreadFixture({
         environmentId: proj.environmentId,
@@ -1509,6 +1513,15 @@ describe("sidebar thread group collapse", () => {
     await userEvent.click(heading("snoozed"));
     await expect.element(heading("snoozed")).toHaveAttribute("aria-expanded", "true");
     expect(heading("active").getAttribute("aria-expanded")).toBe("true");
+    const navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
+    expect(heading("active").textContent).toContain("active-2");
+    await userEvent.click(heading("active"));
+    expect(navigate).toHaveBeenCalledWith(
+      expect.objectContaining({ params: expect.objectContaining({ threadId: "active-2" }) }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Toggle group active-2" }));
+    await expect.element(heading("active")).toHaveAttribute("aria-expanded", "false");
+    await expect.element(screen.getByText("active-1")).not.toBeInTheDocument();
   });
 });
 
