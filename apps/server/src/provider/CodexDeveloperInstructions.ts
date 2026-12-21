@@ -3,6 +3,7 @@ import type { V2TurnStartParams__AdditionalContextEntry } from "effect-codex-app
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 
 import {
+  STAFF_ROLES,
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
   t3CodeOrchestrationSections,
@@ -16,6 +17,16 @@ export interface T3CodeToolAvailability {
   readonly device: boolean;
   readonly nativeSubagents?: boolean;
   readonly homeWidgets?: boolean;
+  readonly cwd?: string | null | undefined;
+  readonly staffRoot?: string | undefined;
+}
+
+// Opt in from the server environment only. A repository cannot enroll itself.
+function allowsStaffDelegation({ cwd, staffRoot }: T3CodeToolAvailability): boolean {
+  if (!cwd || !staffRoot?.startsWith("/") || staffRoot.endsWith("/")) return false;
+  if (cwd === staffRoot) return true;
+  const prefix = `${staffRoot}/staff/`;
+  return STAFF_ROLES.some((role) => cwd === prefix + role);
 }
 
 const normalizeAvailability = (
@@ -51,6 +62,7 @@ export function buildCodexAdditionalContext(
     ...Object.fromEntries(
       t3CodeOrchestrationSections(availability.nativeSubagents, {
         themeRouting: true,
+        staffDelegation: allowsStaffDelegation(availability),
         widgetRouting: availability.homeWidgets === true,
       }).map((section, index) => [
         `t3_code_orchestration_${String(index + 1).padStart(2, "0")}`,
