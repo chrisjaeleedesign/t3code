@@ -565,7 +565,10 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
 
       // On: a launch puts the parent and the new thread in one group named after the parent.
       assert.isTrue((yield* offered(agent(true))).some((tool) => tool.name === "t3_thread_group"));
-      const retry = { clientRequestId: "first-worker" };
+      const retry = {
+        clientRequestId: "first-worker",
+        delegatedFrom: { environmentId: "local", threadId: parent, title: "Ship the importer" },
+      };
       const first = yield* launch(agent(true), "First worker", retry);
       const group = yield* groupOf(parent);
       assert.equal(group?.name, "Ship the importer");

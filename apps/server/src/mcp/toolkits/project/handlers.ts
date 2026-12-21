@@ -637,7 +637,10 @@ const launchesThread = McpToolAccess.startsThreads(
       const result = yield* SpawnGroup.launchInGroup(
         scope,
         context.threads,
-        replaying || input.delegatedFrom || input.workflowRun ? undefined : caller?.id,
+        // Only linked launches retain task or workflow lineage. Local handoffs may name their owner.
+        replaying || (linkOrigin !== undefined && (input.delegatedFrom || input.workflowRun))
+          ? undefined
+          : caller?.id,
         (group) =>
           ThreadMessageIntake.launchThread({
             ...(group ? { group } : {}),
