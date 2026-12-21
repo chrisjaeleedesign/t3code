@@ -77,8 +77,6 @@ type Thread = EnvironmentThreadShell;
 interface Outline {
   readonly id: string;
   readonly group: ThreadGroup;
-  readonly root: Thread | undefined;
-  readonly rootKey: string | undefined;
   readonly members: readonly Thread[];
   /** The Settled page lists only some of the group's loaded settled threads. */
   readonly partial: boolean;
@@ -163,14 +161,8 @@ function sidebarOutlines(
       const id = `group:${section}:${groupId}`;
       const group = members[0]!.group!;
       const icon = groupIcons.get(groupId);
-      const rootIndex = group.rootThreadId
-        ? members.findIndex((member) => member.id === group.rootThreadId)
-        : -1;
-      if (rootIndex !== -1 && members.length === 1) continue;
       const outline = {
         id,
-        root: members[rootIndex],
-        rootKey: keys[rootIndex],
         group: icon ? { ...group, icon } : group,
         section,
         members,
@@ -241,18 +233,10 @@ export function useSidebarOutlines(input: {
       [...outlines.values()].map((outline) => [outline.group.id, outline]),
     ),
     toggleGroup,
-    // Match the visible parent-first order, even when a teammate was active more recently.
-    orderedThreadKeys: threadKeys.flatMap((key) => {
-      const outline = outlines.get(key);
-      if (!outline?.rootKey) return outline?.collapsed && key !== routeKey ? [] : [key];
-      const first = outline.members[0]!;
-      const rows =
-        key === scopedThreadKey(scopeThreadRef(first.environmentId, first.id))
-          ? [outline.rootKey]
-          : [];
-      if (!outline.collapsed && key !== outline.rootKey) rows.push(key);
-      return rows;
-    }),
+    // A collapsed group still shows the open thread's row, so settling it finds the thread after it.
+    orderedThreadKeys: threadKeys.filter(
+      (key) => key === routeKey || !outlines.get(key)?.collapsed,
+    ),
   };
 }
 

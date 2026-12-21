@@ -13,6 +13,19 @@ import type { McpInvocationScope } from "./McpInvocationContext.ts";
 type Threads = ThreadManagement.ThreadManagementService["Service"];
 
 /**
+ * Puts a thread this machine just created in `group`. The command id is the thread's, so it joins
+ * a launch group once, and never again after the user moves it.
+ */
+export const joinSpawnGroup = (threads: Threads, threadId: ThreadId, group: ThreadGroup) =>
+  threads.dispatch({
+    type: "thread.group.set",
+    commandId: CommandId.make(`spawn-group:child:${threadId}`),
+    threadId,
+    group,
+    expectedGroup: null,
+  });
+
+/**
  * The launches in flight for one parent. A launch enters before it reads the parent, so one that
  * still waits on its claim counts. The parent leaves a group made here only when the last launch
  * ends and no thread joined that group. A launch that succeeds beside one that fails keeps the
@@ -91,46 +104,19 @@ export const groupSpawnedThread = Effect.fn("SpawnGroup.groupSpawnedThread")(fun
   joinChild: (group: ThreadGroup) => Effect.Effect<unknown, E, R>,
   once?: string,
 ) {
-  yield* launchInGroup(
-    scope,
-    threads,
-    parentId,
-    (group) => (group === undefined ? Effect.void : joinChild(group)),
-    once,
-  ).pipe(Effect.ignore);
-});
-
-// Local creation carries membership in the initial event, before the first run can start.
-export const launchInGroup = Effect.fn("SpawnGroup.launchInGroup")(function* <A, E, R>(
-  scope: McpInvocationScope,
-  threads: Threads,
-  parentId: ThreadId | undefined,
-  launch: (group: ThreadGroup | undefined) => Effect.Effect<A, E, R>,
-  once?: string,
-) {
-  if (scope.threadGroups !== true || parentId === undefined) return yield* launch(undefined);
-  return yield* Effect.acquireUseRelease(
+  if (scope.threadGroups !== true) return;
+  yield* Effect.acquireUseRelease(
     enterBatch(parentId),
-    (batch) =>
-      Effect.gen(function* () {
-        const group = yield* groupInBatch(batch, threads, parentId, once);
-        return yield* launch(group).pipe(
-          Effect.onExit((exit) =>
-            Effect.sync(() => {
-              if (group && (Exit.isSuccess(exit) || Exit.hasInterrupts(exit)))
-                batch.joined.add(group.id);
-            }),
-          ),
-        );
-      }),
+    (batch) => groupInBatch(batch, threads, parentId, joinChild, once),
     (batch) => leaveBatch(threads, parentId, batch),
   );
 });
 
-const groupInBatch = Effect.fnUntraced(function* (
+const groupInBatch = Effect.fnUntraced(function* <E, R>(
   batch: Batch,
   threads: Threads,
   parentId: ThreadId,
+  joinChild: (group: ThreadGroup) => Effect.Effect<unknown, E, R>,
   once: string | undefined,
 ) {
   if (batch.undoing !== undefined) yield* Deferred.await(batch.undoing);
@@ -141,8 +127,7 @@ const groupInBatch = Effect.fnUntraced(function* (
   const parent = yield* threads.getThreadShell(parentId).pipe(Effect.orElseSucceed(() => null));
   // A subagent made before subagents stopped inheriting groups still carries its parent's.
   if (parent === null || !canShareGroup(parent)) return;
-  const fresh = parent.group ? undefined : newGroupFor(parent);
-  const made = fresh && { ...fresh, rootThreadId: parentId };
+  const made = parent.group ? undefined : newGroupFor(parent);
   let group = parent.group ?? made;
   if (group === undefined) return;
   if (made !== undefined || once !== undefined) {
@@ -178,5 +163,13 @@ const groupInBatch = Effect.fnUntraced(function* (
     }
     if (group === undefined) return;
   }
-  return group;
+  const used = group;
+  yield* joinChild(used).pipe(
+    Effect.onExit((exit) =>
+      Effect.sync(() => {
+        if (Exit.isSuccess(exit) || Exit.hasInterrupts(exit)) batch.joined.add(used.id);
+      }),
+    ),
+    Effect.ignore,
+  );
 });

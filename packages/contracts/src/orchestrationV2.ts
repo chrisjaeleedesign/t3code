@@ -576,7 +576,6 @@ export function missingWorkspacePath(message: string | null | undefined): string
 
 // A group is joined across environments by id. A name alone can collide on unrelated machines.
 export const ThreadGroup = Schema.Struct({
-  rootThreadId: Schema.optional(ThreadId),
   id: TrimmedNonEmptyString.check(Schema.isMaxLength(64), Schema.isPattern(/^[a-zA-Z0-9_-]+$/)),
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(80), Schema.isPattern(/^[^\p{Cc}]+$/u)),
   icon: Schema.optional(ProjectIconOverride),
@@ -593,11 +592,7 @@ const iconKey = (icon: ProjectIconOverride | undefined) =>
 export const sameThreadGroup = (
   a: ThreadGroup | null | undefined,
   b: ThreadGroup | null | undefined,
-) =>
-  a?.rootThreadId === b?.rootThreadId &&
-  a?.id === b?.id &&
-  a?.name === b?.name &&
-  iconKey(a?.icon) === iconKey(b?.icon);
+) => a?.id === b?.id && a?.name === b?.name && iconKey(a?.icon) === iconKey(b?.icon);
 
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,

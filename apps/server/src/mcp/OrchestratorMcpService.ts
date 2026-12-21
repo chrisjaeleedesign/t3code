@@ -3854,42 +3854,37 @@ const make = Effect.gen(function* () {
                       text: request.prompt,
                       attachments: [],
                     };
-              const created = yield* SpawnGroup.launchInGroup(
-                scope,
-                threadManagement,
-                isRetryOfAcceptedCreation ? undefined : scope.thread.threadId,
-                (group) =>
-                  threadManagement.dispatch({
-                    ...(group ? { group } : {}),
-                    type: "thread.create",
-                    createdBy: "agent",
-                    creationSource: "mcp",
-                    commandId,
-                    threadId,
-                    projectId: parent.thread.projectId,
-                    title,
-                    ...(request.title?.trim() ? { titleRenamed: true } : {}),
-                    modelSelection: target.modelSelection,
-                    runtimeMode,
-                    interactionMode,
-                    branch: parent.thread.branch,
-                    worktreePath: parent.thread.worktreePath,
-                    ...(parent.thread.toolOverrides === undefined
-                      ? {}
-                      : { toolOverrides: parent.thread.toolOverrides }),
-                    ...(parent.thread.linkOrigin === undefined
-                      ? {}
-                      : { linkOrigin: parent.thread.linkOrigin }),
-                    ...(initialMessage === undefined ? {} : { initialMessage }),
-                  }),
-              ).pipe(
-                Effect.mapError((error) =>
-                  failure(
-                    "orchestration_error",
-                    `Unable to create thread ${index + 1}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
+              const created = yield* threadManagement
+                .dispatch({
+                  type: "thread.create",
+                  createdBy: "agent",
+                  creationSource: "mcp",
+                  commandId,
+                  threadId,
+                  projectId: parent.thread.projectId,
+                  title,
+                  ...(request.title?.trim() ? { titleRenamed: true } : {}),
+                  modelSelection: target.modelSelection,
+                  runtimeMode,
+                  interactionMode,
+                  branch: parent.thread.branch,
+                  worktreePath: parent.thread.worktreePath,
+                  ...(parent.thread.toolOverrides === undefined
+                    ? {}
+                    : { toolOverrides: parent.thread.toolOverrides }),
+                  ...(parent.thread.linkOrigin === undefined
+                    ? {}
+                    : { linkOrigin: parent.thread.linkOrigin }),
+                  ...(initialMessage === undefined ? {} : { initialMessage }),
+                })
+                .pipe(
+                  Effect.mapError((error) =>
+                    failure(
+                      "orchestration_error",
+                      `Unable to create thread ${index + 1}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
+                    ),
                   ),
-                ),
-              );
+                );
               // A receipt can appear after target resolution; use the committed thread's selection.
               const resolvedModelSelection = (yield* threadManagement
                 .getThreadRecords(threadId, [])
@@ -3971,6 +3966,15 @@ const make = Effect.gen(function* () {
                       `Unable to record thread ${index + 1} in the parent timeline: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
                     ),
                   ),
+                );
+              // A retry leaves the thread's group to the user. One that raced the first call
+              // only shows as a replay.
+              if (!isRetryOfAcceptedCreation && !created.replayed)
+                yield* SpawnGroup.groupSpawnedThread(
+                  scope,
+                  threadManagement,
+                  scope.thread.threadId,
+                  (group) => SpawnGroup.joinSpawnGroup(threadManagement, threadId, group),
                 );
               return {
                 threadId,

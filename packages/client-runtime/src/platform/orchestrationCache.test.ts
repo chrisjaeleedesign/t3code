@@ -56,7 +56,7 @@ describe("orchestration cache envelopes", () => {
       snapshotSequence: 42,
       threads: v2ShellSnapshot.threads.map((thread) => ({
         ...thread,
-        group: { id: "pinned-pair", name: "Pinned pair", rootThreadId: thread.id },
+        group: { id: "pinned-pair", name: "Pinned pair" },
       })),
     };
     const written = encodeStoredShellSnapshot({
@@ -71,11 +71,6 @@ describe("orchestration cache envelopes", () => {
         snapshotAt: 1_000,
       },
     });
-    expect(decodeStoredShellSnapshotSync(written).snapshot.threads[0]?.group).toEqual(
-      grouped.threads[0]?.group,
-    );
-    // Schema 4 kept the group but could lose its root.
-    expect(() => decodeStoredShellSnapshotSync({ ...written, schemaVersion: 4 })).toThrow();
     const writtenByOlderClient = {
       ...written,
       schemaVersion: 3,

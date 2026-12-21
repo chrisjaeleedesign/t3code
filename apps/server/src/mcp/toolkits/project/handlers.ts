@@ -634,58 +634,46 @@ const launchesThread = McpToolAccess.startsThreads(
           )?.supportedRuntimeModes,
         });
       }
-      const result = yield* SpawnGroup.launchInGroup(
-        scope,
-        context.threads,
-        // Only linked launches retain task or workflow lineage. Local handoffs may name their owner.
-        replaying || (linkOrigin !== undefined && (input.delegatedFrom || input.workflowRun))
-          ? undefined
-          : caller?.id,
-        (group) =>
-          ThreadMessageIntake.launchThread({
-            ...(group ? { group } : {}),
-            commandId,
-            threadId,
-            projectId,
-            ...(reviewPullRequest === undefined ? {} : { reviewPullRequest }),
-            title: firstLineTitle(input.title) ?? input.title,
-            ...(input.generateTitle === undefined ? {} : { generateTitle: input.generateTitle }),
-            ...(input.generateTitle === true ? {} : { titleRenamed: true }),
-            modelSelection,
-            runtimeMode: startedRuntimeMode,
-            interactionMode,
-            // A worker gets its caller's tools as they are now; later changes stay with the caller.
-            ...(caller?.toolOverrides === undefined ? {} : { toolOverrides: caller.toolOverrides }),
-            workspaceStrategy: strategy ?? { type: "root" },
-            // A blank message is no message: clients that fill every optional field send "".
-            ...(!input.message?.trim() && attachments.length === 0
-              ? {}
-              : {
-                  initialMessage: {
-                    messageId,
-                    ...(caller === undefined ? {} : { senderThreadId: caller.id }),
-                    // A linked environment's agent has no thread here; the link names it.
-                    ...(caller === undefined && scope.client?.senderThread !== undefined
-                      ? { linkedSender: scope.client.senderThread }
-                      : {}),
-                    text: input.message ?? "",
-                    attachments,
-                    ...(input.outputSchema === undefined
-                      ? {}
-                      : { outputSchema: input.outputSchema }),
-                  },
-                }),
-            createdBy: "agent",
-            creationSource: "mcp",
-            ...(linkOrigin === undefined ? {} : { linkOrigin }),
-            // Kept only alongside linkOrigin: thread.create drops it otherwise.
-            ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
-            // A link's word for it, like `delegatedFrom`: nothing else may name a run.
-            ...(linkOrigin === undefined || input.workflowRun === undefined
-              ? {}
-              : { workflowRun: input.workflowRun }),
-          }),
-      ).pipe(
+      const result = yield* ThreadMessageIntake.launchThread({
+        commandId,
+        threadId,
+        projectId,
+        ...(reviewPullRequest === undefined ? {} : { reviewPullRequest }),
+        title: firstLineTitle(input.title) ?? input.title,
+        ...(input.generateTitle === undefined ? {} : { generateTitle: input.generateTitle }),
+        ...(input.generateTitle === true ? {} : { titleRenamed: true }),
+        modelSelection,
+        runtimeMode: startedRuntimeMode,
+        interactionMode,
+        // A worker gets its caller's tools as they are now; later changes stay with the caller.
+        ...(caller?.toolOverrides === undefined ? {} : { toolOverrides: caller.toolOverrides }),
+        workspaceStrategy: strategy ?? { type: "root" },
+        // A blank message is no message: clients that fill every optional field send "".
+        ...(!input.message?.trim() && attachments.length === 0
+          ? {}
+          : {
+              initialMessage: {
+                messageId,
+                ...(caller === undefined ? {} : { senderThreadId: caller.id }),
+                // A linked environment's agent has no thread here; the link names it.
+                ...(caller === undefined && scope.client?.senderThread !== undefined
+                  ? { linkedSender: scope.client.senderThread }
+                  : {}),
+                text: input.message ?? "",
+                attachments,
+                ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
+              },
+            }),
+        createdBy: "agent",
+        creationSource: "mcp",
+        ...(linkOrigin === undefined ? {} : { linkOrigin }),
+        // Kept only alongside linkOrigin: thread.create drops it otherwise.
+        ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
+        // A link's word for it, like `delegatedFrom`: nothing else may name a run.
+        ...(linkOrigin === undefined || input.workflowRun === undefined
+          ? {}
+          : { workflowRun: input.workflowRun }),
+      }).pipe(
         Effect.mapError((error) => {
           if (error._tag === "AttachmentClaimError") {
             return new OrchestratorMcpFailure({
@@ -711,6 +699,12 @@ const launchesThread = McpToolAccess.startsThreads(
       );
       const thread = result.projection.thread;
       const run = result.projection.runs.find((run) => run.userMessageId === messageId);
+      // A retry leaves the thread's group to the user. One that raced the first call only
+      // shows as resumed.
+      if (caller !== undefined && !replaying && !result.resumed)
+        yield* SpawnGroup.groupSpawnedThread(scope, context.threads, caller.id, (group) =>
+          SpawnGroup.joinSpawnGroup(context.threads, thread.id, group),
+        );
       const link = McpInvocationContext.threadLinkFor(scope, thread.id, thread.title);
       if (input.notifyOnCompletion === true && caller !== undefined && run !== undefined)
         yield* notifyWhenLaunchEnds({

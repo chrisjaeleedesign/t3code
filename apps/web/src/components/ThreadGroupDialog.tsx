@@ -187,12 +187,7 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
     if (groupName === null || icon === null) return;
     void apply(
       request.kind === "rename"
-        ? {
-            id: request.group.id,
-            ...(request.group.rootThreadId ? { rootThreadId: request.group.rootThreadId } : {}),
-            name: groupName,
-            ...(icon ? { icon } : {}),
-          }
+        ? { id: request.group.id, name: groupName, ...(icon ? { icon } : {}) }
         : (namedGroup ?? { id: randomUUID(), name: groupName }),
     );
   };

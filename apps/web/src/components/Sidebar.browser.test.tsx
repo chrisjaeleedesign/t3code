@@ -1442,7 +1442,9 @@ describe("sidebar thread card layout", () => {
 });
 
 describe("sidebar thread group collapse", () => {
-  async function renderGroups(stack: DisposableStack) {
+  // regression: #51884 toggling a group in Snoozed collapsed the same group in Active above it
+  it("expands a group in Snoozed without collapsing it in Active", async () => {
+    using stack = new DisposableStack();
     for (const key of ["t3code:sidebar:collapsed-groups", "t3code:sidebar:snoozed-expanded"]) {
       const previous = window.localStorage.getItem(key);
       stack.defer(() =>
@@ -1455,37 +1457,21 @@ describe("sidebar thread group collapse", () => {
     window.localStorage.setItem("t3code:sidebar:snoozed-expanded", "true");
 
     const proj = project("t3code");
-    const group = {
-      id: "shared-group",
-      name: "Shared Group",
-      rootThreadId: ThreadId.make("active-2"),
-    };
-    const thread = (
-      id: string,
-      snoozed: boolean,
-      threadGroup: EnvironmentThreadShell["group"] = group,
-    ) =>
+    const group = { id: "shared-group", name: "Shared Group" };
+    const thread = (id: string, snoozed: boolean) =>
       makeThreadFixture({
         environmentId: proj.environmentId,
         id: ThreadId.make(id),
         projectId: proj.id,
         title: id,
-        group: threadGroup,
+        group,
         ...(snoozed
           ? { snoozedAt: "2026-01-01T00:00:00.000Z", snoozedUntil: "2099-01-01T00:00:00.000Z" }
           : {}),
       });
 
     vi.mocked(useProjects).mockReturnValue([proj]);
-    const manual = { id: "manual", name: "Manual Group" };
     vi.mocked(useQuietThreadShells).mockReturnValue([
-      thread("solo", false, {
-        id: "solo",
-        name: "Solo Group",
-        rootThreadId: ThreadId.make("solo"),
-      }),
-      thread("manual-1", false, manual),
-      thread("manual-2", false, manual),
       thread("active-1", false),
       thread("active-2", false),
       thread("snoozed-1", true),
@@ -1507,19 +1493,14 @@ describe("sidebar thread group collapse", () => {
       routeThreadRef: null,
     });
 
-    return render(
+    await using screen = await render(
       <SidebarProvider>
         <div className="flex w-64 min-w-0 flex-col overflow-hidden">
           <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
         </div>
       </SidebarProvider>,
     );
-  }
 
-  // regression: #51884 toggling a group in Snoozed collapsed the same group in Active above it
-  it("expands a group in Snoozed without collapsing it in Active", async () => {
-    using stack = new DisposableStack();
-    await using screen = await renderGroups(stack);
     const heading = (section: string) =>
       screen.container.querySelector<HTMLButtonElement>(
         `button[data-sidebar-row="group:${section}:shared-group"]`,
@@ -1527,48 +1508,7 @@ describe("sidebar thread group collapse", () => {
     await expect.element(heading("snoozed")).toHaveAttribute("aria-expanded", "false");
     await userEvent.click(heading("snoozed"));
     await expect.element(heading("snoozed")).toHaveAttribute("aria-expanded", "true");
-    expect(heading("active")).toBeNull();
-    const toggle = screen.getByRole("button", { name: "Toggle group active-2" });
-    await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
-    await expect.element(screen.getByText("active-1")).toBeVisible();
-    const parent = screen.getByText("active-2");
-    expect(parent.element().closest('[data-thread-item$="active-2"]')).not.toBeNull();
-    const navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
-    await userEvent.click(parent);
-    expect(navigate).toHaveBeenCalledWith(
-      expect.objectContaining({ params: expect.objectContaining({ threadId: "active-2" }) }),
-    );
-    navigate.mockClear();
-    await userEvent.click(toggle);
-    expect(navigate).not.toHaveBeenCalled();
-    await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
-    await expect.element(screen.getByText("active-1")).not.toBeInTheDocument();
-    await expect.element(parent).toBeVisible();
-    await userEvent.click(toggle);
-    await expect.element(screen.getByText("active-1")).toBeVisible();
-  });
-
-  it("shows a root without children as a plain thread", async () => {
-    using stack = new DisposableStack();
-    await using screen = await renderGroups(stack);
-    expect(screen.container.querySelector('[data-sidebar-row="group:active:solo"]')).toBeNull();
-    expect(screen.getByText("solo").element().closest('[data-thread-item$="solo"]')).not.toBeNull();
-    await expect
-      .element(screen.getByRole("button", { name: "Toggle group solo" }))
-      .not.toBeInTheDocument();
-  });
-
-  it("keeps the clickable heading for a manual group", async () => {
-    using stack = new DisposableStack();
-    await using screen = await renderGroups(stack);
-    const manualHeading = screen.container.querySelector<HTMLButtonElement>(
-      'button[data-sidebar-row="group:active:manual"]',
-    )!;
-    expect(manualHeading.textContent).toContain("Manual Group");
-    await expect.element(screen.getByText("manual-1")).toBeVisible();
-    await userEvent.click(manualHeading);
-    await expect.element(manualHeading).toHaveAttribute("aria-expanded", "false");
-    await expect.element(screen.getByText("manual-1")).not.toBeInTheDocument();
+    expect(heading("active").getAttribute("aria-expanded")).toBe("true");
   });
 });
 
