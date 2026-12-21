@@ -1,4 +1,4 @@
-import { listCoworkers, readCoworkerResource, writeCoworkerNote } from "../coworkers/catalog.ts";
+import * as Coworkers from "../coworkers/service.ts";
 import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
 
 import {
@@ -1602,6 +1602,7 @@ function threadListRowsWithinBudget(
 }
 
 const make = Effect.gen(function* () {
+  const coworkerService = yield* Coworkers.make;
   const observe = yield* HistoryReads.HistoryReads;
   const random = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
@@ -3266,10 +3267,9 @@ const make = Effect.gen(function* () {
       const coworkers =
         parent === undefined || isDelegatedAppThread(parent.thread)
           ? []
-          : yield* Effect.tryPromise({
-              try: listCoworkers,
-              catch: () => failure("orchestration_error", "Unable to list coworkers."),
-            }).pipe(Effect.orElseSucceed(() => []));
+          : yield* coworkerService
+              .list(Coworkers.canUsePeers(parent.thread.linkOrigin))
+              .pipe(Effect.orElseSucceed(() => []));
       return {
         ...(coworkers.length ? { coworkers } : {}),
         parentThreadId: parent?.thread.id ?? null,
@@ -3352,17 +3352,25 @@ const make = Effect.gen(function* () {
         if ("text" in input && parent.thread.interactionMode === "plan") {
           return yield* failure("invalid_request", "Coworker notes cannot be saved in plan mode.");
         }
-        const content = yield* Effect.tryPromise({
-          try: () =>
-            "resource" in input
-              ? readCoworkerResource(id, input.resource)
-              : writeCoworkerNote(id, parent.thread.id, input.clientRequestId, input.text),
-          catch: () =>
+        const allowRemote = Coworkers.canUsePeers(parent.thread.linkOrigin);
+        const content = yield* (
+          "resource" in input
+            ? coworkerService.read(id, input.resource, allowRemote)
+            : coworkerService.write(
+                id,
+                parent.thread.id,
+                input.clientRequestId,
+                input.text,
+                allowRemote,
+              )
+        ).pipe(
+          Effect.mapError(() =>
             failure(
               "invalid_request",
-              "Coworker resource unavailable. Check the resource name or note request ID.",
+              "Coworker resource unavailable. Check the home machine, sharing permissions, resource name or note request ID.",
             ),
-        });
+          ),
+        );
         return { content };
       },
     ),
@@ -3375,7 +3383,10 @@ const make = Effect.gen(function* () {
       if (input.target !== undefined && environmentId !== undefined) {
         yield* requireCapability(callerScope);
         if (input.coworker !== undefined)
-          return yield* failure("invalid_request", "Coworkers are local to the execution host.");
+          return yield* failure(
+            "invalid_request",
+            "To use a coworker, run the child here and omit target.environmentId.",
+          );
         const scope = yield* requireThreadScope(callerScope, "delegate_task");
         // The task's child runs as an ordinary thread there; this thread keeps the task.
         const { taskId } = yield* remoteDelegation.delegate(scope, {

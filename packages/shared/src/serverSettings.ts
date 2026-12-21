@@ -439,6 +439,7 @@ export function applyServerSettingsPatch(
     removeProjectMcpServer,
     rememberCodexMcpToolApproval,
     revokeCodexMcpToolApprovals,
+    setCoworkerSharing,
     setAgentMcpServerOff,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
@@ -447,6 +448,9 @@ export function applyServerSettingsPatch(
     projectScriptOverrides: _legacyScripts,
     ...patchForMerge
   } = patch;
+  const coworkerSharing = new Set(current.coworkerSharing);
+  if (setCoworkerSharing?.enabled) coworkerSharing.add(setCoworkerSharing.sessionId);
+  else if (setCoworkerSharing) coworkerSharing.delete(setCoworkerSharing.sessionId);
   let codexMcpToolApprovals = current.codexMcpToolApprovals;
   if (rememberCodexMcpToolApproval !== undefined) {
     const key = codexMcpToolApprovalKey(rememberCodexMcpToolApproval);
@@ -737,6 +741,7 @@ export function applyServerSettingsPatch(
   const updated = {
     ...withIdleCompaction(nextWithReplacementsBase, patchedIdleCompaction(current, patch)),
     codexMcpToolApprovals,
+    coworkerSharing: [...coworkerSharing],
     ...deriveLegacyProjectOverrides(nextWithReplacementsBase),
     backgroundActivity: normalizedBackgroundActivity,
     automaticGitFetchInterval: resolvedBackgroundActivity.automaticGitFetchInterval,

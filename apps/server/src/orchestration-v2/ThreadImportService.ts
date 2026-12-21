@@ -22,6 +22,7 @@ import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
+import * as Coworkers from "../coworkers/service.ts";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ImportedHistory from "./importedHistory.ts";
@@ -59,7 +60,13 @@ export class ThreadImportOtherLinkError extends Schema.TaggedError<ThreadImportO
   }
 }
 
+export class ThreadImportCoworkerError extends Schema.TaggedError<ThreadImportCoworkerError>()(
+  "ThreadImportCoworkerError",
+  { threadId: ThreadId, message: Schema.String },
+) {}
+
 export type ThreadImportError =
+  | ThreadImportCoworkerError
   | ThreadImportWriteError
   | ThreadImportOtherLinkError
   | ThreadImportProjectMismatchError;
@@ -94,6 +101,7 @@ export class ThreadImportService extends Context.Service<
 
 const make = Effect.gen(function* () {
   const sink = yield* EventSink.EventSinkV2;
+  const coworkers = yield* Coworkers.make;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const crypto = yield* Digest.Digest;
   const imports = yield* KeyedLock.make<ThreadId>();
@@ -137,6 +145,22 @@ const make = Effect.gen(function* () {
           .pipe(Effect.orElseSucceed(() => null));
         let landed = existing;
         if (existing === null) {
+          // Check only on creation, before consuming the upload. A lost reply must still be
+          // confirmable while the coworker's home is offline.
+          if (input.coworkerId !== undefined) {
+            if (input.linkOrigin?.access !== "full-access")
+              return yield* new ThreadImportCoworkerError({
+                threadId,
+                message: "Moving a thread with a coworker requires a full-access link.",
+              });
+            yield* coworkers
+              .load(input.coworkerId, true)
+              .pipe(
+                Effect.mapError(
+                  (error) => new ThreadImportCoworkerError({ threadId, message: error.message }),
+                ),
+              );
+          }
           const workspace =
             input.workspace === undefined ? undefined : yield* input.workspace(threadId);
           const now = yield* DateTime.now;
@@ -146,6 +170,7 @@ const make = Effect.gen(function* () {
             id: threadId,
             projectId: input.projectId,
             title: input.title,
+            ...(input.coworkerId === undefined ? {} : { coworkerId: input.coworkerId }),
             ...(input.group ? { group: input.group } : {}),
             providerInstanceId: input.modelSelection.instanceId,
             modelSelection: input.modelSelection,

@@ -1,5 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { assert, it } from "@effect/vitest";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it, vi } from "@effect/vitest";
 import {
   type CommandId,
   EnvironmentId,
@@ -11,6 +12,8 @@ import {
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 
@@ -185,4 +188,46 @@ it.effect("a continuation failure still confirms the imported thread", () =>
       assert.deepEqual(retried, { ...first, created: false });
     }).pipe(Effect.provide(layerFor(dispatched, true)));
   }),
+);
+
+it.live(
+  "a moved coworker must be available before import, but a lost reply remains confirmable",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "coworker-move-" });
+        yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
+        vi.stubEnv("T3_COWORKERS_DIR", root);
+        const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);
+        yield* Effect.gen(function* () {
+          const imports = yield* ThreadImportService.ThreadImportService;
+          const projections = yield* ProjectionStore.ProjectionStoreV2;
+          const moved = {
+            ...request,
+            coworkerId: "designer",
+            linkOrigin: { ...request.linkOrigin, access: "full-access" as const },
+          };
+          const file = path.join(root, "designer", "AGENTS.md");
+          const missing = yield* imports.importThread(moved).pipe(Effect.flip);
+          assert.equal(missing._tag, "ThreadImportCoworkerError");
+          yield* fs.makeDirectory(path.dirname(file));
+          yield* fs.writeFileString(file, "# Designer");
+          const fenced = yield* imports
+            .importThread({ ...moved, linkOrigin: request.linkOrigin })
+            .pipe(Effect.flip);
+          assert.equal(fenced._tag, "ThreadImportCoworkerError");
+          assert.equal((yield* Ref.get(dispatched)).length, 0);
+          const first = yield* imports.importThread(moved);
+          assert.isTrue(first.created);
+          assert.equal(
+            (yield* projections.getThreadProjection(first.threadId)).thread.coworkerId,
+            "designer",
+          );
+          yield* fs.remove(file);
+          assert.deepEqual(yield* imports.importThread(moved), { ...first, created: false });
+        }).pipe(Effect.provide(layerFor(dispatched)));
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
 );

@@ -72,6 +72,17 @@ it("publishes distinct notes per thread and makes concurrent retries idempotent"
   await expect(readCoworkerResource("writer", first)).rejects.toThrow();
 });
 
+it("keeps larger notebooks readable across concurrent additions", async () => {
+  const notes = NodePath.join(home, "notes");
+  await NodeFSP.mkdir(notes);
+  for (let i = 100; i <= 340; i++) await NodeFSP.writeFile(NodePath.join(notes, i + ".md"), "note");
+  const first = (await readCoworkerResource("designer", "notes")).split("\n");
+  expect(first).toHaveLength(241);
+  expect(first.at(-1)).toBe("Next page: notes?after=339.md");
+  await NodeFSP.writeFile(NodePath.join(notes, "001.md"), "new");
+  expect(await readCoworkerResource("designer", "notes?after=339.md")).toBe("notes/340.md");
+});
+
 it("rejects path injection and symlinked homes, skill directories, notes and guidance", async () => {
   await NodeFSP.symlink(home, NodePath.join(root, "alias"), "dir");
   await NodeFSP.symlink(root, NodePath.join(home, "notes"), "dir");

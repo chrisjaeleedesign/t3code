@@ -203,7 +203,7 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   coworker: Schema.optional(
     TrimmedNonEmptyString.annotate({
       description:
-        "Local coworker ID from orchestrator_capabilities. Only a parent may select one. Omit for an ordinary child.",
+        "Use the exact coworker ID from orchestrator_capabilities. A coworker from another machine still works in this checkout. Only a parent may select one. Omit for an ordinary child.",
     }),
   ),
   isolation: Schema.optional(
@@ -795,6 +795,8 @@ export type OrchestratorMcpImportedMessage = typeof OrchestratorMcpImportedMessa
 export const MAX_HANDOFF_SUBAGENT_BRANCHES = 500;
 
 export const OrchestratorMcpThreadImportInput = Schema.Struct({
+  /** The original coworker, addressed from the destination environment. */
+  coworkerId: Schema.optional(TrimmedNonEmptyString),
   group: Schema.optional(ThreadGroup),
   /** Where the conversation comes from; with `handoffId`, this names the import. */
   source: Schema.Struct({

@@ -243,6 +243,7 @@ export const make = Effect.gen(function* () {
       vcsBranchStatus: true,
       inlineMessageContext: true,
       coworkers: true,
+      remoteCoworkers: true,
       requiredWorktreeBootstrap: true,
       worktreeLaunchWithoutBaseRef: true,
       threadSettlement: true,

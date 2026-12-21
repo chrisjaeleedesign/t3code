@@ -1,4 +1,4 @@
-import { listCoworkers } from "./coworkers/catalog.ts";
+import * as Coworkers from "./coworkers/service.ts";
 import {
   AgentToolsListError,
   GitCommandError,
@@ -358,6 +358,7 @@ import { requestUrl } from "./requestUrl.ts";
 
 const CONFIG_DISCOVERY_TIMEOUT = Duration.seconds(5);
 const isProviderUploadFeedbackError = Schema.is(ProviderUploadFeedbackError);
+const isOrchestratorDispatchError = Schema.is(Orchestrator.OrchestratorDispatchError);
 const isOrchestratorThreadAlreadyExistsError = Schema.is(
   Orchestrator.OrchestratorThreadAlreadyExistsError,
 );
@@ -3438,6 +3439,7 @@ const layerWsRpc = (
         const storageCleanup = yield* StorageCleanup.StorageCleanup;
         const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
         const serverSettings = yield* ServerSettings.ServerSettingsService;
+        const coworkerService = yield* Coworkers.make;
         const peerLinks = yield* PeerLinks.PeerLinks;
         const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
         const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
@@ -3743,15 +3745,17 @@ const layerWsRpc = (
                   }),
               ),
             ),
-          [ORCHESTRATION_V2_WS_METHODS.listCoworkers]: () =>
-            Effect.tryPromise({
-              try: async () => ({ coworkers: await listCoworkers() }),
-              catch: (cause) =>
-                new OrchestrationV2GetShellSnapshotError({
-                  message: "Failed to list coworkers",
-                  cause,
-                }),
-            }),
+          [ORCHESTRATION_V2_WS_METHODS.listCoworkers]: ({ localOnly }) =>
+            coworkerService.list(!localOnly).pipe(
+              Effect.map((coworkers) => ({ coworkers })),
+              Effect.mapError(
+                (cause) =>
+                  new OrchestrationV2GetShellSnapshotError({
+                    message: "Failed to list coworkers",
+                    cause,
+                  }),
+              ),
+            ),
           [ORCHESTRATION_V2_WS_METHODS.getWorktreeThreadIds]: (input) =>
             taskFolders.worktreeThreadIds(input.worktreePath).pipe(
               Effect.map((threadIds) => ({ threadIds })),
@@ -3856,7 +3860,12 @@ const layerWsRpc = (
                         new OrchestrationV2ThreadLaunchError({
                           commandId: input.commandId,
                           projectId: input.projectId,
-                          message: "Failed to launch thread",
+                          message:
+                            (input.coworkerId &&
+                            cause.operation === "create-thread" &&
+                            isOrchestratorDispatchError(cause.cause)
+                              ? userFacingDispatchErrorMessage(cause.cause)
+                              : undefined) ?? "Failed to launch thread",
                           cause,
                           ...(isOrchestratorThreadAlreadyExistsError(cause.cause)
                             ? { threadIdTaken: true as const }

@@ -25,7 +25,19 @@ This folder is yours to use however you see fit. Take notes, save examples, and 
 
 The first heading is the display name. The first line below it is visible in the picker and delegation catalog. Describe the coworker's specialty there. Keep the folder name stable. Use up to 64 lowercase letters, digits, underscores and hyphens, starting with a letter or digit. Move the folder outside the directory to retire a coworker. Restore it under the same name to resume existing chats.
 
-The directory belongs to the machine running the agent. Set `T3_COWORKERS_DIR` on that server to change its location. A Mac connected to a Linux host uses the Linux host's files. Profiles do not sync between hosts.
+The directory belongs to the coworker's home machine. Set `T3_COWORKERS_DIR` on that server to change its location.
+
+## Use a coworker from another machine
+
+To use the Mac's Designer in a project on a laptop, update both servers and [link the laptop to the Mac](./remote-access.md#link-another-environment). Connecting one app to both environments alone doesn't link their servers.
+
+1. On the Mac, open **Settings → Sharing & access** and enable **Share coworkers with** for the laptop's incoming link. This lets that machine read **all** local coworkers' instructions, memory, skills and notebooks. Only share with trusted machines. A new link needs a new grant.
+2. Choose the project on the laptop. In the coworker picker, select **Designer** under the Mac's name. The laptop runs the model and tools in its own workspace. The Mac supplies the profile at each turn. Scripts, credentials and arbitrary files stay at home.
+3. Notes go back to the Mac. Writing requires an Auto-accept edits, Auto or Full access link and a thread outside plan mode. To reorganize files or edit memory, work directly on the Mac.
+
+The home server must be reachable. If the link expires, sharing is turned off or the Mac sleeps, restore access or choose another coworker. T3 never substitutes the laptop's Designer. Disabling sharing prevents future requests. It cannot recall material already received by a running agent or recorded in a conversation.
+
+Moving a thread with a coworker requires a full-access link to an updated destination. The destination must be the coworker's home or have its own direct, authorized link to that home. Otherwise the move fails and the original assignment stays in place.
 
 ## What travels with the coworker
 
@@ -38,6 +50,6 @@ Edits apply on the next ordinary turn. If a profile disappears, restore it, choo
 
 ## Delegate
 
-The parent can look up coworkers with `orchestrator_capabilities` and call `delegate_task` with an explicit `coworker` ID and task. For example, `{"coworker":"designer","task":"Review the checkout flow"}`. The child gets the selected profile and the usual shared checkout or separate worktree. Ordinary children inherit no coworker. Delegated children cannot assign coworkers or change their own identity.
+The parent can look up coworkers with `orchestrator_capabilities` and call `delegate_task` with an explicit `coworker` ID and task. For example, `{"coworker":"designer","task":"Review the checkout flow"}`. Use the exact catalog ID, including its home for a remote coworker. Leave `target.environmentId` unset to run the child alongside its parent. Sending a child to another execution server with a coworker is unsupported. The child gets the selected profile and the usual shared checkout or separate worktree. Ordinary children inherit no coworker. Delegated children cannot assign coworkers or change their own identity.
 
 The picker is available on web and desktop. Codex, Claude and adapters using T3's ACP context path can receive coworker context. Other adapters refuse the turn when a coworker is selected.

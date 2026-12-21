@@ -118,7 +118,12 @@ const makeServerConfig = (
   ...decodeServerConfig({
     environment: {
       ...descriptor,
-      capabilities: { ...descriptor.capabilities, coworkers, issues: supportsIssues },
+      capabilities: {
+        ...descriptor.capabilities,
+        coworkers,
+        remoteCoworkers: coworkers,
+        issues: supportsIssues,
+      },
     },
     auth,
     cwd: "/workspace/render",

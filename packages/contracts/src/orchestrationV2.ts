@@ -4537,11 +4537,18 @@ export const OrchestrationV2ArchivedShellSnapshot = withCompactShellWire(
 );
 export type OrchestrationV2ArchivedShellSnapshot = typeof OrchestrationV2ArchivedShellSnapshot.Type;
 
-export const OrchestrationV2ListCoworkersInput = Schema.Struct({});
+export const OrchestrationV2ListCoworkersInput = Schema.Struct({
+  localOnly: Schema.optionalKey(Schema.Boolean),
+});
 export type OrchestrationV2ListCoworkersInput = typeof OrchestrationV2ListCoworkersInput.Type;
 export const OrchestrationV2ListCoworkersResult = Schema.Struct({
   coworkers: Schema.Array(
-    Schema.Struct({ id: Schema.String, name: Schema.String, description: Schema.String }),
+    Schema.Struct({
+      id: Schema.String,
+      name: Schema.String,
+      description: Schema.String,
+      homeLabel: Schema.optionalKey(Schema.String),
+    }),
   ),
 });
 export type OrchestrationV2ListCoworkersResult = typeof OrchestrationV2ListCoworkersResult.Type;

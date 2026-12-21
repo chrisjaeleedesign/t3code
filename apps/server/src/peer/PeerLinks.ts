@@ -7,6 +7,7 @@ import {
   type ExecutionEnvironmentCapabilities,
   managedCapabilityDenial,
   MCP_PEER_LINK_SOFTWARE_ID,
+  LINK_CLIENT_NAME_PREFIX,
   type PeerLink,
   type PeerLinkCreateInput,
   PeerLinkError,
@@ -89,7 +90,7 @@ export interface ResolvedPeerLink {
 }
 
 /** What a link's session is called in the peer's Connections, before this environment's label. */
-export const LINK_CLIENT_NAME_PREFIX = "T3 Code · ";
+export { LINK_CLIENT_NAME_PREFIX };
 
 /**
  * Links from this environment to others. Linking signs this environment in to

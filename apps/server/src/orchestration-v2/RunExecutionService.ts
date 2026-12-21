@@ -1,5 +1,5 @@
 import { coworkerContext } from "../coworkers/context.ts";
-import { loadCoworker } from "../coworkers/catalog.ts";
+import * as Coworkers from "../coworkers/service.ts";
 import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
@@ -659,6 +659,7 @@ export function routeProviderEvent(
 
 class CoworkerUnavailable extends Schema.TaggedError<CoworkerUnavailable>()("CoworkerUnavailable", {
   message: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
 }) {}
 
 export class RunExecutionStartError extends Schema.TaggedError<RunExecutionStartError>()(
@@ -806,6 +807,7 @@ export const layer: Layer.Layer<
   RunExecutionServiceV2,
   Effect.gen(function* () {
     const scope = yield* Effect.scope;
+    const coworkerService = yield* Coworkers.make;
     const launches = yield* DelegateLaunches.DelegateLaunches;
     const checkpointService = yield* CheckpointService.CheckpointServiceV2;
     const viewers = yield* ThreadViewers;
@@ -2638,14 +2640,19 @@ export const layer: Layer.Layer<
                         }),
                       )
                     : yield* Effect.exit(
-                        Effect.tryPromise({
-                          try: async () => coworkerContext(id, await loadCoworker(id)),
-                          catch: () =>
-                            new CoworkerUnavailable({
-                              message:
-                                "Coworker unavailable. Restore the profile, choose a different coworker or select No coworker.",
-                            }),
-                        }),
+                        coworkerService
+                          .load(id, Coworkers.canUsePeers(input.appThread.linkOrigin))
+                          .pipe(
+                            Effect.map((value) => coworkerContext(id, value)),
+                            Effect.mapError(
+                              (cause) =>
+                                new CoworkerUnavailable({
+                                  cause,
+                                  message:
+                                    "Coworker unavailable. Check the home machine and its sharing settings, choose a different coworker or select No coworker.",
+                                }),
+                            ),
+                          ),
                       );
               const notes = yield* McpAppModelContext.forProvider(
                 mcpAppModelContext,

@@ -28,6 +28,7 @@ import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
 import {
   AuthOrchestrationOperateScope,
+  rebaseCoworkerId,
   type ComposerContextRecord,
   DEFAULT_MODEL,
   type EnvironmentId,
@@ -590,11 +591,15 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
     const coworker = isLocalDraftThread ? draftThread?.coworker : undefined;
+    const coworkerId = coworker
+      ? rebaseCoworkerId(coworker.id, coworker.environmentId, environmentId)
+      : undefined;
+    const capabilities =
+      readEnvironmentPresentation(environmentId)?.serverConfig?.environment.capabilities;
     if (
-      coworker &&
-      (coworker.environmentId !== environmentId ||
-        !readEnvironmentPresentation(environmentId)?.serverConfig?.environment.capabilities
-          .coworkers)
+      coworkerId &&
+      (!capabilities?.coworkers ||
+        (coworkerId.startsWith("remote/") && !capabilities.remoteCoworkers))
     ) {
       setThreadError(
         activeThread.id,
@@ -1539,7 +1544,7 @@ export function useComposerSend(input: ComposerSendInput) {
         threadId: threadIdForSend,
         project: activeProject,
         branch: activeThreadBranch!,
-        coworkerId: coworker?.id,
+        coworkerId,
         selections: multipleModelSelections,
         targets: multipleTargets,
         sendSnapshot,
@@ -1685,7 +1690,7 @@ export function useComposerSend(input: ComposerSendInput) {
               ...(isLocalDraftThread
                 ? {
                     createThread: {
-                      ...(coworker ? { coworkerId: coworker.id } : {}),
+                      ...(coworkerId ? { coworkerId } : {}),
                       projectId: activeProject.id,
                       title,
                       modelSelection: threadCreateModelSelection,

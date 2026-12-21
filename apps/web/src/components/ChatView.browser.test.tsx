@@ -5,6 +5,7 @@ import {
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
 import {
+  EnvironmentId,
   ORCHESTRATION_V2_WS_METHODS,
   ThreadId,
   WS_METHODS,
@@ -146,20 +147,61 @@ it("a new draft does not load its reserved thread before the server lists it", a
 });
 
 function answerCoworkers() {
-  return answerRpc(ORCHESTRATION_V2_WS_METHODS.listCoworkers, () =>
-    Effect.succeed({
-      coworkers: [
-        {
-          id: "designer",
-          name: "Designer",
-          description: "Design interfaces and review user flows.",
-        },
-        { id: "engineer", name: "Software Engineer", description: "Build and test software." },
-        { id: "writer", name: "Writer", description: "Write and edit content." },
-      ],
-    }),
+  return answerRpc(
+    ORCHESTRATION_V2_WS_METHODS.listCoworkers,
+    ({ localOnly }: { localOnly?: boolean }) =>
+      Effect.succeed({
+        coworkers: [
+          {
+            id: "designer",
+            name: "Designer",
+            description: "Design interfaces and review user flows.",
+          },
+          { id: "engineer", name: "Software Engineer", description: "Build and test software." },
+          { id: "writer", name: "Writer", description: "Write and edit content." },
+          ...(localOnly
+            ? []
+            : [
+                {
+                  id: "remote/mac/designer",
+                  name: "Designer",
+                  homeLabel: "Mac",
+                  description: "Design furniture.",
+                },
+              ]),
+        ],
+      }),
   );
 }
+
+it("distinguishes same-named coworkers when changing the execution environment of a draft", async () => {
+  using _environment = installFakeEnvironment([], { coworkers: true });
+  using _coworkers = answerCoworkers();
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const draftId = DraftId.make("draft-with-coworker");
+  const store = useComposerDraftStore.getState();
+  store.setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+    threadId: ThreadId.make("thread-with-coworker"),
+  });
+  store.setDraftThreadContext(draftId, {
+    coworker: { id: "designer", environmentId: EnvironmentId.make("mac") },
+  });
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await userEvent.click(page.getByRole("combobox", { name: "Coworker: Designer · Mac" }));
+  await expect
+    .element(page.getByRole("option", { name: "Designer · Mac", exact: true }))
+    .toBeVisible();
+  await userEvent.click(page.getByRole("option", { name: "Designer", exact: true }));
+  expect(store.getDraftSession(draftId)?.coworker).toEqual({
+    id: "designer",
+    environmentId: ENVIRONMENT_ID,
+  });
+});
 
 it("clearing a coworker uses the revision shown in the thread header", async () => {
   const thread = {
@@ -234,12 +276,12 @@ it("a first New worktree send reaches launch while Git status is pending", async
   await insertText("Start without waiting for status");
   await userEvent.click(page.getByRole("combobox", { name: "Coworker: No coworker" }));
   await expect.element(page.getByText("Designer", { exact: true }).first()).toBeVisible();
-  await userEvent.click(page.getByText("Designer", { exact: true }).first());
+  await userEvent.click(page.getByRole("option", { name: "Designer · Mac", exact: true }));
   await userEvent.click(editor);
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() => expect(launch.calls).toHaveLength(1));
   expect(launch.calls[0]?.workspaceStrategy).toEqual({ type: "worktree" });
-  expect(launch.calls[0]?.coworkerId).toBe("designer");
+  expect(launch.calls[0]?.coworkerId).toBe("remote/mac/designer");
   const projectCheck = page.getByText("Check project and base branch", { exact: true }).first();
   await expect.element(projectCheck).toBeVisible();
   const setup = page.getByRole("region", { name: "Worktree setup" });

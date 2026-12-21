@@ -1,6 +1,8 @@
 import {
   AuthOrchestrationOperateScope,
   isDelegatedAppThread,
+  parseCoworkerId,
+  rebaseCoworkerId,
   type EnvironmentId,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
@@ -13,6 +15,7 @@ import { ChevronDownIcon, UserRoundIcon } from "lucide-react";
 import { useState } from "react";
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { useEnvironment } from "~/state/environments";
+import { useLinkedEnvironments } from "~/state/peerLinks";
 import { coworkerCatalog } from "~/state/orchestration";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
@@ -22,10 +25,14 @@ import {
   Combobox,
   ComboboxTrigger,
   ComboboxList,
+  ComboboxGroup,
+  ComboboxGroupLabel,
+  ComboboxCollection,
   ComboboxItem,
   ComboboxSearchInput,
   ComboboxPopup,
   ComboboxEmpty,
+  ComboboxStatus,
 } from "../ui/combobox";
 import { InlineButton } from "../ui/button";
 import { toastManager } from "../ui/toast";
@@ -43,26 +50,62 @@ export function CoworkerPicker({ environmentId, draftId, thread, busy }: Props) 
   const draft = useComposerDraftStore((store) =>
     draftId ? store.getDraftSession(draftId)?.coworker : undefined,
   );
-  const supported = useEnvironment(environmentId)?.serverConfig?.environment.capabilities.coworkers;
+  const environment = useEnvironment(environmentId);
+  const capabilities = environment?.serverConfig?.environment.capabilities;
+  const supported = capabilities?.coworkers;
+  const remote = capabilities?.remoteCoworkers;
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const [open, setOpen] = useState(false);
+  const selected =
+    thread?.coworkerId ?? (draft && rebaseCoworkerId(draft.id, draft.environmentId, environmentId));
+  const ref = selected ? parseCoworkerId(selected) : null;
+  const links = useLinkedEnvironments(remote ? environmentId : null);
+  // Opening the menu may contact sleeping peers. Keep local choices usable during discovery.
+  const local = useEnvironmentQuery(
+    supported ? coworkerCatalog({ environmentId, input: remote ? { localOnly: true } : {} }) : null,
+  );
   const catalog = useEnvironmentQuery(
-    supported ? coworkerCatalog({ environmentId, input: {} }) : null,
+    remote && (open || ref?.home) ? coworkerCatalog({ environmentId, input: {} }) : null,
   );
   const change = useOrchestrationCommand(threadEnvironment.setCoworker, { reportFailure: false });
   const [saving, setSaving] = useState(false);
-  const choices = catalog.data?.coworkers ?? [];
-  const selected = thread?.coworkerId ?? draft?.id;
+  const choices = catalog.data?.coworkers ?? local.data?.coworkers ?? [];
   const fixed = thread && isDelegatedAppThread(thread);
-  if (!selected && (!choices.length || fixed || !canOperate)) return null;
+  if (!selected && ((!choices.length && !links.size && !open) || fixed || !canOperate)) return null;
 
-  const moved = draft && draft.environmentId !== environmentId;
-  const current = moved ? undefined : choices.find((c) => c.id === selected);
-  const name = (id: string) => choices.find((c) => c.id === id)?.name ?? gt`No coworker`;
-  const label = moved
-    ? gt`Choose again on this machine`
-    : selected && !current
-      ? gt`${{ id: selected }} (unavailable)`
+  const byId = new Map(choices.map((c) => [c.id, c]));
+  const current = selected ? byId.get(selected) : undefined;
+  const name = (id: string) => {
+    const choice = byId.get(id);
+    return choice
+      ? choice.homeLabel
+        ? `${choice.name} · ${choice.homeLabel}`
+        : choice.name
+      : gt`No coworker`;
+  };
+  const fallback = ref?.home
+    ? `${ref.id} · ${links.get(ref.home) ?? ref.home.slice(0, 8)}`
+    : (selected ?? "");
+  const label =
+    selected && !current
+      ? (ref?.home ? catalog : local).isPending
+        ? fallback
+        : gt`${{ id: fallback }} (unavailable)`
       : name(selected ?? "");
+  const localLabel = choices.some((c) => c.homeLabel) ? (environment?.label ?? environmentId) : "";
+  const homes = new Map<EnvironmentId, { key: string; label: string; items: string[] }>();
+  for (const choice of choices) {
+    const home = parseCoworkerId(choice.id)?.home ?? environmentId;
+    const group = homes.get(home);
+    if (group) group.items.push(choice.id);
+    else
+      homes.set(home, {
+        key: home,
+        label: choice.homeLabel ?? localLabel,
+        items: [choice.id],
+      });
+  }
+  const groups = [{ key: "", label: "", items: [""] }, ...homes.values()];
   const reason = fixed
     ? gt`This coworker is assigned to a delegated task.`
     : busy
@@ -70,7 +113,7 @@ export function CoworkerPicker({ environmentId, draftId, thread, busy }: Props) 
       : undefined;
 
   async function choose(id: string | null) {
-    if (id === null || (!moved && id === (selected ?? ""))) return;
+    if (id === null || id === (selected ?? "")) return;
     if (draftId) {
       useComposerDraftStore
         .getState()
@@ -100,14 +143,15 @@ export function CoworkerPicker({ environmentId, draftId, thread, busy }: Props) 
 
   return (
     <Combobox
-      items={["", ...choices.map((c) => c.id)]}
+      items={groups}
       autoHighlight
       itemToStringLabel={name}
-      value={moved || (selected && !current) ? null : (selected ?? "")}
+      value={selected && !current ? null : (selected ?? "")}
       disabled={!!reason || saving || !canOperate}
       onValueChange={choose}
       onOpenChange={(open) => {
-        if (open && supported) catalog.refresh();
+        setOpen(open);
+        if (open && supported) (remote && ref?.home ? catalog : local).refresh();
       }}
     >
       <ComboboxTrigger
@@ -124,20 +168,32 @@ export function CoworkerPicker({ environmentId, draftId, thread, busy }: Props) 
         <ComboboxSearchInput aria-label={gt`Search coworkers`} placeholder={gt`Search coworkers`} />
         <ComboboxEmpty>{gt`No matching coworkers.`}</ComboboxEmpty>
         <ComboboxList>
-          {(id: string) => {
-            const description = choices.find((c) => c.id === id)?.description;
-            return (
-              <ComboboxItem key={id} value={id}>
-                <span className="min-w-0">
-                  <span className="block truncate">{name(id)}</span>
-                  {description && (
-                    <span className="block text-muted-foreground text-xs">{description}</span>
-                  )}
-                </span>
-              </ComboboxItem>
-            );
-          }}
+          {(group: (typeof groups)[number]) => (
+            <ComboboxGroup key={group.key} items={group.items}>
+              {group.label && <ComboboxGroupLabel>{group.label}</ComboboxGroupLabel>}
+              <ComboboxCollection>
+                {(id: string) => {
+                  const choice = byId.get(id);
+                  return (
+                    <ComboboxItem key={id} value={id} aria-label={name(id)}>
+                      <span className="min-w-0">
+                        <span className="block truncate">{choice?.name ?? name(id)}</span>
+                        {choice?.description && (
+                          <span className="block text-muted-foreground text-xs">
+                            {choice.description}
+                          </span>
+                        )}
+                      </span>
+                    </ComboboxItem>
+                  );
+                }}
+              </ComboboxCollection>
+            </ComboboxGroup>
+          )}
         </ComboboxList>
+        {catalog.isPending && links.size > 0 && (
+          <ComboboxStatus>{gt`Loading coworkers…`}</ComboboxStatus>
+        )}
         {thread && (
           <p className="px-2 py-1 text-muted-foreground text-xs">{gt`Changing coworkers keeps earlier messages visible.`}</p>
         )}

@@ -1,5 +1,7 @@
 import {
   DEFAULT_SERVER_SETTINGS,
+  AuthAccessWriteScope,
+  requiredScopesForServerSettingsPatch,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -86,6 +88,20 @@ describe("fallbackTextGenerationModelSelection", () => {
 });
 
 describe("serverSettings helpers", () => {
+  it("changes sharing for one incoming link without restoring a revoked grant", () => {
+    const patch = (sessionId: string, enabled: boolean) =>
+      decodeServerSettingsPatch({ setCoworkerSharing: { sessionId, enabled } });
+    expect(requiredScopesForServerSettingsPatch(patch("mac", true))).toEqual([
+      AuthAccessWriteScope,
+    ]);
+    const one = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, patch("mac", true));
+    const both = applyServerSettingsPatch(one, patch("laptop", true));
+    const revoked = applyServerSettingsPatch(both, patch("mac", false));
+    expect(revoked.coworkerSharing).toEqual(["laptop"]);
+    expect(revoked).not.toHaveProperty("setCoworkerSharing");
+    expect(DEFAULT_SERVER_SETTINGS.coworkerSharing).toEqual([]);
+  });
+
   it("translates a shipped client's idle compaction switch into a mode", () => {
     const off = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, { idleCompaction: "off" });
     expect([off.idleCompaction, off.compactIdleThreads]).toEqual(["off", false]);

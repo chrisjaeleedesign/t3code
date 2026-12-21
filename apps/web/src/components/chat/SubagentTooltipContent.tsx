@@ -1,3 +1,5 @@
+import { parseCoworkerId } from "@t3tools/contracts";
+import { useEnvironment } from "~/state/environments";
 import type {
   OrchestrationV2ThreadShell,
   OrchestrationV2TurnItemStatus,
@@ -30,6 +32,14 @@ import { MiddleTruncate } from "../ui/middle-truncate";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { cn } from "~/lib/utils";
 import { deriveProviderInstanceEntries, shouldShowInstanceBadge } from "../../providerInstances";
+
+function CoworkerLabel({ id }: { id: string }) {
+  const gt = useGT();
+  const ref = parseCoworkerId(id);
+  const home = useEnvironment(ref?.home ?? null);
+  const label = ref?.home ? `${ref.id} · ${home?.label ?? ref.home.slice(0, 8)}` : id;
+  return <div className="truncate text-foreground/75">{gt`Coworker: ${{ label }}`}</div>;
+}
 
 export function SubagentTooltipContent(props: {
   title: string;
@@ -133,9 +143,7 @@ export function SubagentTooltipContent(props: {
         : CircleDashedIcon;
   return (
     <ThreadHoverCard title={props.title}>
-      {props.childThread?.coworkerId ? (
-        <div className="truncate text-foreground/75">{gt`Coworker: ${{ label: props.childThread.coworkerId }}`}</div>
-      ) : null}
+      {props.childThread?.coworkerId ? <CoworkerLabel id={props.childThread.coworkerId} /> : null}
       <div className="flex min-w-0 items-center gap-2">
         {driver ? (
           <ProviderInstanceIcon

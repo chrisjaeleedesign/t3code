@@ -335,7 +335,22 @@ function useComboboxFilter(
   };
 }
 
+const ComboboxGroup = ComboboxPrimitive.Group;
+function ComboboxGroupLabel({ className, ...props }: ComboboxPrimitive.GroupLabel.Props) {
+  return (
+    <ComboboxPrimitive.GroupLabel
+      className={cn("truncate px-2 py-1.5 font-medium text-muted-foreground text-xs", className)}
+      data-slot="combobox-group-label"
+      {...props}
+    />
+  );
+}
+const ComboboxCollection = ComboboxPrimitive.Collection;
+
 export {
+  ComboboxGroup,
+  ComboboxGroupLabel,
+  ComboboxCollection,
   Combobox,
   ComboboxInput,
   ComboboxSearchInput,

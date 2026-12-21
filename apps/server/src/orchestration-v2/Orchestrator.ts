@@ -1,4 +1,4 @@
-import { loadCoworker } from "../coworkers/catalog.ts";
+import * as Coworkers from "../coworkers/service.ts";
 import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
 
 import type {
@@ -4685,11 +4685,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       nativeThreadId: ref.nativeId,
     });
 
-  const validateCoworker = (id: string) =>
-    Effect.tryPromise({
-      try: () => loadCoworker(id),
-      catch: (error) => (error instanceof Error ? error.message : "Unable to load coworker."),
-    });
+  const coworkerService = yield* Coworkers.make;
+  const validateCoworker = (id: string, origin: OrchestrationV2AppThread["linkOrigin"]) =>
+    coworkerService
+      .load(id, Coworkers.canUsePeers(origin))
+      .pipe(Effect.mapError((error) => error.message));
 
   const dispatchThreadCreate = Effect.fn("orchestrationV2.dispatch.threadCreate")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "thread.create" }>,
@@ -4703,7 +4703,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
 
     if (command.coworkerId !== undefined)
-      yield* validateCoworker(command.coworkerId).pipe(mapDispatchError(command));
+      yield* validateCoworker(command.coworkerId, command.linkOrigin).pipe(
+        mapDispatchError(command),
+      );
     // Tombstones reserve their ids too; recreating one would overwrite its history.
     const existing = yield* findThread(command.threadId);
     if (existing !== null) {
@@ -5592,7 +5594,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           "Finish queued work, approvals and delegated tasks before changing coworkers.",
         );
       if (command.coworkerId !== null)
-        yield* validateCoworker(command.coworkerId).pipe(mapDispatchError(command));
+        yield* validateCoworker(command.coworkerId, thread.linkOrigin).pipe(
+          mapDispatchError(command),
+        );
       coworkerBoundaryOrdinal = nextRunOrdinal(records);
     }
     const needsProviderState =
@@ -11403,7 +11407,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             commandType: command.type,
             cause: "Delegated tasks cannot assign coworkers.",
           });
-        yield* validateCoworker(command.coworkerId).pipe(mapDispatchError(command));
+        yield* validateCoworker(command.coworkerId, parentProjection.thread.linkOrigin).pipe(
+          mapDispatchError(command),
+        );
       }
       const taskNodeId = idAllocator.derive.delegatedTaskNode({
         commandId: command.commandId,

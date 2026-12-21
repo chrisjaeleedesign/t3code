@@ -17,7 +17,7 @@ import {
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
-import { expect, it } from "@effect/vitest";
+import { expect, it, vi } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Context from "effect/Context";
@@ -1782,6 +1782,54 @@ it.live("an agent's accepted move that then fails does not read as accepted", ()
       expect(
         woken.messages.find((message) => message.notification?.outcome === "failed")?.text,
       ).toContain(lastError);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a move preserves the assigned coworker even when the destination has a namesake", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
+      vi.stubEnv("T3_COWORKERS_DIR", root);
+      yield* fs.makeDirectory(path.join(root, "designer"));
+      yield* fs.writeFileString(path.join(root, "designer", "AGENTS.md"), "# Designer");
+      yield* a.orchestrator.dispatch({
+        type: "thread.coworker.set",
+        commandId: CommandId.make("command:attach-designer"),
+        threadId,
+        coworkerId: "designer",
+        expectedRevision: 0,
+      });
+      const refused = yield* a.handoff
+        .start({ threadId, environmentId: box.environmentId })
+        .pipe(Effect.flip);
+      expect(refused.message).toContain("Update T3 Code");
+      const source = yield* a.orchestrator.getThreadProjection(threadId);
+      expect(source.thread.handoff?.state).toBe("failed");
+      expect(source.thread.coworkerId).toBe("designer");
+      expect((yield* b.orchestrator.getShellSnapshot()).threads).toHaveLength(0);
+
+      // Both servers see the same test folder. The destination must still reach the original
+      // home through its own link rather than silently picking its local designer.
+      if (source.thread.handoff?.state !== "failed") return;
+      yield* a.handoff.cancel({ threadId, handoffId: source.thread.handoff.handoffId });
+      yield* Ref.set(b.descriptor, {
+        ...box,
+        capabilities: { ...box.capabilities, remoteCoworkers: true },
+      });
+      const disconnected = yield* a.handoff
+        .start({ threadId, environmentId: box.environmentId })
+        .pipe(Effect.flip);
+      expect(disconnected.message).toContain("Coworker unavailable");
+      expect((yield* b.orchestrator.getShellSnapshot()).threads).toHaveLength(0);
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );

@@ -10,6 +10,7 @@ import { T, useGT, useMessages, Var, plural, part } from "gt-react";
 import {
   AuthAccessReadScope,
   AuthAccessWriteScope,
+  LINK_CLIENT_NAME_PREFIX,
   AuthEnvironmentMaintainScope,
   AuthRelayReadScope,
   AuthRelayWriteScope,
@@ -1455,6 +1456,32 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             {isPrimaryAccess && accessEnvironment ? (
               <LocalEnvironmentMcpUrlRow entry={accessEnvironment.entry} />
             ) : null}
+            {accessServerConfig?.environment.capabilities.remoteCoworkers && canReadAccess
+              ? desktopClientSessions
+                  .filter(
+                    ({ subject, client }) =>
+                      subject === "mcp-client" && client.label?.startsWith(LINK_CLIENT_NAME_PREFIX),
+                  )
+                  .map(({ sessionId, client }) => (
+                    <SettingsRow
+                      key={sessionId}
+                      title={gt`Share coworkers with ${{ machine: client.label?.slice(LINK_CLIENT_NAME_PREFIX.length) ?? sessionId }}`}
+                      description={gt`Allow this link to read all coworker instructions, skills and notebooks. Links with edit access can also add notes.`}
+                      control={
+                        <Switch
+                          checked={accessServerConfig.settings.coworkerSharing.includes(sessionId)}
+                          disabled={!canWriteAccess}
+                          aria-label={gt`Share coworkers with ${{ machine: client.label?.slice(LINK_CLIENT_NAME_PREFIX.length) ?? sessionId }}`}
+                          onCheckedChange={(enabled) =>
+                            void updateAccessSettings({
+                              setCoworkerSharing: { sessionId, enabled },
+                            })
+                          }
+                        />
+                      }
+                    />
+                  ))
+              : null}
             {accessServerConfig?.environment.capabilities.previewTunnelSetting ? (
               <SettingsRow
                 title={searchableSetting("preview-tunnel").title}

@@ -3,6 +3,7 @@ import {
   type EnvironmentId,
   isMovedThreadId,
   linkOriginIsFenced,
+  rebaseCoworkerId,
   MessageId,
   ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
   type OrchestratorMcpFailure,
@@ -123,6 +124,9 @@ export class ThreadHandoff extends Context.Service<
     readonly settle: (threadId: ThreadId) => Effect.Effect<void>;
   }
 >()("t3/peer/handoff/ThreadHandoff") {}
+
+const COWORKER_LINK_REQUIRED =
+  "Moving a thread with a coworker requires a full-access link. Detach the coworker to move without it.";
 
 const STILL_FENCED =
   "This thread arrived over a limited link. Its user here makes it a normal thread before it can move on.";
@@ -634,6 +638,24 @@ const make = Effect.gen(function* () {
     if (uncertain) recovering.set(threadId, handoff.handoffId);
     const scope = scopeFor(thread);
     const result = yield* Effect.gen(function* () {
+      // Never let an older destination accept the conversation and silently drop its coworker.
+      if (thread.coworkerId !== undefined) {
+        const peer = yield* links
+          .resolve(handoff.environmentId)
+          .pipe(
+            Effect.mapError(
+              (error) => new ThreadHandoffError({ reason: "failed", message: error.message }),
+            ),
+          );
+        if (peer.capabilities.remoteCoworkers !== true || peer.link.access !== "full-access")
+          return yield* new ThreadHandoffError({
+            reason: "refused",
+            message:
+              peer.capabilities.remoteCoworkers !== true
+                ? "Update T3 Code on the other machine before moving a thread with a coworker."
+                : COWORKER_LINK_REQUIRED,
+          });
+      }
       const projectId =
         handoff.sentScratch !== undefined
           ? undefined
@@ -769,6 +791,11 @@ const make = Effect.gen(function* () {
           ? ` Some moved subagent branches contain Git LFS pointers. ${LFS_DOWNLOAD_GUIDANCE}`
           : "";
       const importArgs = {
+        ...(thread.coworkerId === undefined
+          ? {}
+          : {
+              coworkerId: rebaseCoworkerId(thread.coworkerId, hereId, handoff.environmentId),
+            }),
         source: {
           environmentId: hereId,
           threadId,
@@ -927,6 +954,9 @@ const make = Effect.gen(function* () {
                       ? "Not answering right now."
                       : "This link is read-only, so nothing can be moved over it.",
               };
+            }
+            if (records.thread.coworkerId !== undefined && link.access !== "full-access") {
+              return { ...destination, projectId: null, reason: COWORKER_LINK_REQUIRED };
             }
             if (scratch) return { ...destination, projectId: null, reason: null };
             if (notGit) {
@@ -1134,6 +1164,11 @@ const make = Effect.gen(function* () {
           message: "That environment is not linked.",
         });
       }
+      if (thread.coworkerId !== undefined && link.access !== "full-access")
+        return yield* new ThreadHandoffError({
+          reason: "refused",
+          message: COWORKER_LINK_REQUIRED,
+        });
       // The project the agent named holds only for the machine it suggested.
       const projectHint =
         input.projectId ??

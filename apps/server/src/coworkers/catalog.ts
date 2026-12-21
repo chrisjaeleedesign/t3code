@@ -164,8 +164,16 @@ export async function loadCoworker(id: string) {
 export async function readCoworkerResource(id: string, resource: string) {
   const { home } = await role(root(), id);
   const notes = NodePath.join(home, "notes");
-  if (resource === "notes")
-    return (await entries(notes, false, 240)).map((name) => "notes/" + name).join("\n");
+  // Use the last filename as the cursor so additions cannot shift page boundaries.
+  if (resource === "notes" || resource.startsWith("notes?after=")) {
+    const after = resource.slice("notes?after=".length);
+    if (after && !noteName.test(after)) throw new Error("Invalid notes cursor.");
+    const names = (await entries(notes, false, Infinity)).filter((name) => name > after);
+    const page = names.slice(0, 240);
+    const lines = page.map((name) => "notes/" + name);
+    if (names.length > page.length) lines.push("Next page: notes?after=" + page.at(-1));
+    return lines.join("\n");
+  }
   const [type, name, ...rest] = resource.split("/");
   if (name && !rest.length) {
     if (type === "notes" && noteName.test(name) && (await directory(notes))) {
