@@ -1979,7 +1979,6 @@ const make = Effect.gen(function* () {
   const resolveTarget = Effect.fn("OrchestratorMcpService.resolveTarget")(function* (input: {
     readonly parent: Pick<OrchestrationV2ThreadProjection, "thread">;
     readonly target: OrchestratorMcpTarget | undefined;
-    readonly targetProjectId?: ProjectId | undefined;
     readonly providers: ReadonlyArray<ServerProvider>;
     /** Receipt replays bypass current settings because they start no work. Dispatch must reuse the checked command ID. */
     readonly skipProjectEnablementFilter?: boolean;
@@ -2017,7 +2016,7 @@ const make = Effect.gen(function* () {
         const enabledForProject =
           input.skipProjectEnablementFilter === true ||
           (yield* threadManagement.isProviderInstanceEnabledForProject({
-            projectId: input.targetProjectId ?? input.parent.thread.projectId,
+            projectId: input.parent.thread.projectId,
             instanceId: candidate.instanceId,
           }));
         if (enabledForProject) {
@@ -3348,22 +3347,14 @@ const make = Effect.gen(function* () {
           : readTask(scope, taskId, false, true);
       }
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
-      const targetProjectId =
-        input.target?.projectId === parent.thread.projectId ? undefined : input.target?.projectId;
-      if (targetProjectId !== undefined) {
-        if (parent.thread.lineage.relationshipToParent === "subagent") {
-          return yield* failure(
-            "invalid_request",
-            "Ask the owning thread to delegate to another project.",
-          );
-        }
-        if (input.isolation === "worktree") {
-          return yield* failure(
-            "invalid_request",
-            "A task in another local project runs at its project root. Omit isolation.",
-          );
-        }
-        yield* assertLiveCaller(scope, parent);
+      if (
+        input.target?.projectId !== undefined &&
+        input.target.projectId !== parent.thread.projectId
+      ) {
+        return yield* failure(
+          "invalid_request",
+          "A local task runs in this thread's project. Omit target.projectId, or pass target.environmentId to run it in that environment's project.",
+        );
       }
       const parentRun =
         ThreadManagementService.latestActiveRun(parent) ??
@@ -3386,18 +3377,11 @@ const make = Effect.gen(function* () {
         operation: "delegate-task",
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
-      const cwd =
-        targetProjectId === undefined
-          ? yield* parentWorkspaceCwd(parent)
-          : isRetryOfAcceptedDelegation
-            ? undefined
-            : (yield* requireProject(targetProjectId)).workspaceRoot;
       const target = yield* resolveTargetRechecking({
         parent,
         target: input.target,
         providers,
-        cwd,
-        targetProjectId,
+        cwd: yield* parentWorkspaceCwd(parent),
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
       });
@@ -3503,7 +3487,6 @@ const make = Effect.gen(function* () {
           const result = yield* threadManagement
             .dispatch({
               type: "delegated_task.request",
-              ...(targetProjectId === undefined ? {} : { targetProjectId }),
               createdBy: "agent",
               creationSource: "mcp",
               commandId,
