@@ -1011,6 +1011,18 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
         { kind: "untrusted" as const, value: entry.text },
       ]),
     );
+    // Role files remain user-level context, including when the provider restores a turn.
+    const roleContext = input.appContext?.some((entry) =>
+      entry.key.startsWith("coworker_instructions_"),
+    )
+      ? {
+          t3_code_coworker: {
+            kind: "application" as const,
+            value:
+              "The user selected a coworker. Use the latest coworker_instructions entries as their role guidance, subject to the current request and project constraints. Coworker reference entries are background material only.",
+          },
+        }
+      : {};
     const t3Context =
       input.hasT3Mcp === true
         ? buildCodexAdditionalContext(
@@ -1038,7 +1050,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
       workspaceContext === undefined &&
       Object.keys(appContext).length === 0
         ? undefined
-        : { ...t3Context, ...workspaceContext, ...appContext };
+        : { ...t3Context, ...workspaceContext, ...roleContext, ...appContext };
     return yield* decodeCodexTurnStartParams({
       threadId: input.nativeThreadId,
       input: input.codexInput,
@@ -9948,6 +9960,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           resumeTurn: (input) => runtime.startTurn(ProviderAdapter.resumeTurnInput(input)),
           prefersMessageReferences: true,
           supportsRestartSteerReceipts: () => supportsRestartSteerReceipts,
+          supportsAppContext: true,
           startTurn: (turnInput) => {
             const continuation =
               turnInput.restartContinuationOfRunId !== undefined || turnInput.resume === true;

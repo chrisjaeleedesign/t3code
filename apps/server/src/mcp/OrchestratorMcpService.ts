@@ -1,3 +1,4 @@
+import { listCoworkers, readCoworkerResource, writeCoworkerNote } from "../coworkers/catalog.ts";
 import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
 
 import {
@@ -5,6 +6,7 @@ import {
   ProviderDriverKind,
   type RunId,
   idleCompactionOf,
+  isDelegatedAppThread,
   isProviderAvailable,
   MessageId,
   type ModelSelection,
@@ -221,6 +223,12 @@ export interface OrchestratorMcpServiceShape {
     scope: McpInvocationScope,
     input?: OrchestratorMcpCapabilitiesInput,
   ) => Effect.Effect<OrchestratorMcpCapabilitiesResult, OrchestratorMcpFailure>;
+  readonly coworkerResource: (
+    scope: McpInvocationScope,
+    input:
+      | { readonly resource: string }
+      | { readonly text: string; readonly clientRequestId: string },
+  ) => Effect.Effect<{ content: string }, OrchestratorMcpFailure>;
   readonly delegateTask: (
     scope: McpInvocationScope,
     input: OrchestratorMcpDelegateTaskInput,
@@ -3255,7 +3263,15 @@ const make = Effect.gen(function* () {
       const inherited = parent?.thread.modelSelection;
       const searchTerms =
         input.search?.normalize("NFD").toLowerCase().split(/\s+/).filter(Boolean) ?? [];
+      const coworkers =
+        parent === undefined || isDelegatedAppThread(parent.thread)
+          ? []
+          : yield* Effect.tryPromise({
+              try: listCoworkers,
+              catch: () => failure("orchestration_error", "Unable to list coworkers."),
+            }).pipe(Effect.orElseSucceed(() => []));
       return {
+        ...(coworkers.length ? { coworkers } : {}),
         parentThreadId: parent?.thread.id ?? null,
         inheritedProviderInstanceId: inherited?.instanceId ?? null,
         inheritedModel: inherited?.model ?? null,
@@ -3327,6 +3343,29 @@ const make = Effect.gen(function* () {
         },
       };
     }),
+    coworkerResource: Effect.fn("OrchestratorMcpService.coworkerResource")(
+      function* (callerScope, input) {
+        const { scope, parent } = yield* loadThreadCaller(callerScope, "coworker");
+        yield* assertLiveCaller(scope, parent);
+        const id = parent.thread.coworkerId;
+        if (!id) return yield* failure("invalid_request", "This chat has no coworker.");
+        if ("text" in input && parent.thread.interactionMode === "plan") {
+          return yield* failure("invalid_request", "Coworker notes cannot be saved in plan mode.");
+        }
+        const content = yield* Effect.tryPromise({
+          try: () =>
+            "resource" in input
+              ? readCoworkerResource(id, input.resource)
+              : writeCoworkerNote(id, parent.thread.id, input.clientRequestId, input.text),
+          catch: () =>
+            failure(
+              "invalid_request",
+              "Coworker resource unavailable. Check the resource name or note request ID.",
+            ),
+        });
+        return { content };
+      },
+    ),
     delegateTask: Effect.fn("OrchestratorMcpService.delegateTask")(function* (callerScope, input) {
       const title = firstLineTitle(input.title);
       const environmentId =
@@ -3335,6 +3374,8 @@ const make = Effect.gen(function* () {
           : PeerForwarding.remoteTarget(callerScope, input.target.environmentId);
       if (input.target !== undefined && environmentId !== undefined) {
         yield* requireCapability(callerScope);
+        if (input.coworker !== undefined)
+          return yield* failure("invalid_request", "Coworkers are local to the execution host.");
         const scope = yield* requireThreadScope(callerScope, "delegate_task");
         // The task's child runs as an ordinary thread there; this thread keeps the task.
         const { taskId } = yield* remoteDelegation.delegate(scope, {
@@ -3377,6 +3418,13 @@ const make = Effect.gen(function* () {
         operation: "delegate-task",
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
+      if (
+        input.coworker !== undefined &&
+        !isRetryOfAcceptedDelegation &&
+        isDelegatedAppThread(parent.thread)
+      ) {
+        return yield* failure("invalid_request", "Ask the parent to assign another coworker.");
+      }
       const target = yield* resolveTargetRechecking({
         parent,
         target: input.target,
@@ -3494,6 +3542,7 @@ const make = Effect.gen(function* () {
               parentRunId: parentRun.id,
               parentNodeId,
               task: taskPrompt(input),
+              ...(input.coworker === undefined ? {} : { coworkerId: input.coworker }),
               ...(title === undefined ? {} : { title }),
               modelSelection: target.modelSelection,
               runtimeMode,

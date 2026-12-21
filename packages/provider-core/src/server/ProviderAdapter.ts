@@ -855,6 +855,8 @@ export type ProviderAdapterSubagentOutcome = {
 };
 
 export interface ProviderAdapterSessionRuntime {
+  /** The adapter delivers appContext entries alongside ordinary turns. */
+  readonly supportsAppContext?: boolean;
   readonly instanceId: ProviderInstanceId;
   readonly driver: ProviderDriverKind;
   readonly providerSessionId: ProviderSessionId;

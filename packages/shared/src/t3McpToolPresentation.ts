@@ -7,6 +7,8 @@ export interface T3McpToolPresentation {
 
 export type T3McpToolSummaryAction =
   | "capabilities"
+  | "coworker_read"
+  | "coworker_write_note"
   | "delegate"
   | "task-status"
   | "task-cancel"
@@ -230,6 +232,8 @@ const T3_MCP_TOOL_DEFINITIONS = {
     ["Get", "Getting", "Got", "orchestration capabilities"],
     "capabilities",
   ),
+  coworker_read: tool(["Read", "Reading", "Read", "coworker resources"], "coworker_read"),
+  coworker_write_note: tool(["Save", "Saving", "Saved", "a coworker note"], "coworker_write_note"),
   delegate_task: tool(["Delegate", "Delegating", "Delegated", "a child task"], "delegate"),
   task_status: tool(["Get", "Getting", "Got", "delegated task status"], "task-status"),
   task_cancel: tool(

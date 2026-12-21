@@ -154,6 +154,7 @@ export const Thread = {
   create: (
     threadId: ThreadId,
     options: {
+      readonly coworkerId?: string;
       readonly title?: string;
       readonly modelSelection?: ModelSelection;
       readonly runtimeMode?: RuntimeMode;
@@ -168,6 +169,7 @@ export const Thread = {
     build: (ctx, tid) =>
       Effect.succeed({
         type: "thread.create",
+        ...(options.coworkerId ? { coworkerId: options.coworkerId } : {}),
         commandId: ctx.nextCommandId("create"),
         threadId: tid,
         projectId: ctx.defaultProjectId,

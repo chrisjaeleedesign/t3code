@@ -1,6 +1,9 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as NodeSqlite from "node:sqlite";
 
-import { assert, it } from "@effect/vitest";
+import { assert, it, vi } from "@effect/vitest";
 import {
   CommandId,
   MessageId,
@@ -452,6 +455,137 @@ it.effect(
         ],
       );
     }).pipe(Effect.provide(layerTest)),
+);
+
+const createCoworkerThread = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const root = yield* fs.makeTempDirectoryScoped({ prefix: "coworkers-" });
+  yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
+  vi.stubEnv("T3_COWORKERS_DIR", root);
+  for (const id of ["designer", "writer"]) {
+    yield* fs.makeDirectory(path.join(root, id));
+    yield* fs.writeFileString(path.join(root, id, "AGENTS.md"), "# " + id);
+  }
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const threadId = ThreadId.make("thread:coworker");
+  yield* orchestrator.dispatch({
+    type: "thread.create",
+    commandId: CommandId.make("create-coworker"),
+    threadId,
+    coworkerId: "designer",
+    projectId: ProjectId.make("project:coworker"),
+    title: "Project",
+    modelSelection,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    createdBy: "user",
+    creationSource: "web",
+  });
+  return { orchestrator, projections, threadId };
+});
+
+it.effect("only an explicit assignment gives a delegated task its own coworker", () =>
+  Effect.gen(function* () {
+    const { orchestrator, projections, threadId } = yield* createCoworkerThread;
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("start-parent"),
+      threadId,
+      messageId: MessageId.make("delegate"),
+      text: "Delegate research",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const delegate = (parentThreadId: ThreadId, id: string, coworkerId?: string) =>
+      Effect.gen(function* () {
+        const parentRun = (yield* projections.getThreadProjection(parentThreadId)).runs[0]!;
+        yield* orchestrator.dispatch({
+          type: "delegated_task.request",
+          commandId: CommandId.make(id),
+          parentThreadId,
+          parentRunId: parentRun.id,
+          parentNodeId: parentRun.rootNodeId!,
+          task: id,
+          coworkerId,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        const task = (yield* projections.getThreadProjection(parentThreadId)).subagents.find(
+          (item) => item.prompt === id,
+        )!;
+        return yield* projections.getThread(task.childThreadId!);
+      });
+    assert.isUndefined((yield* delegate(threadId, "research")).coworkerId);
+    const writer = yield* delegate(threadId, "write", "writer");
+    assert.equal(writer.coworkerId, "writer");
+    assert.equal((yield* delegate(threadId, "edit", "writer")).coworkerId, "writer");
+    assert.equal((yield* projections.getThread(threadId)).coworkerId, "designer");
+    assert.isTrue(
+      Result.isFailure(yield* delegate(writer.id, "nested", "designer").pipe(Effect.result)),
+    );
+  }).pipe(Effect.scoped, Effect.provide(Layer.merge(layerTest, NodeServices.layer))),
+);
+
+it.effect("switches coworkers only at idle revision boundaries and carries visible history", () =>
+  Effect.gen(function* () {
+    const { orchestrator, projections, threadId } = yield* createCoworkerThread;
+    const choose = (id: string, coworkerId: string | null, expectedRevision: number) =>
+      orchestrator.dispatch({
+        type: "thread.coworker.set",
+        commandId: CommandId.make(id),
+        threadId,
+        coworkerId,
+        expectedRevision,
+      });
+    const send = (id: string) =>
+      orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(id),
+        threadId,
+        messageId: MessageId.make(id),
+        text: id,
+        attachments: [],
+        dispatchMode: { type: "defer_start" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+    assert.equal((yield* projections.getThreadShell(threadId))?.coworkerId, "designer");
+    yield* send("choose blue");
+    const before = yield* projections.getThreadProjection(threadId);
+    assert.isTrue(Result.isFailure(yield* choose("busy", null, 0).pipe(Effect.result)));
+    yield* projections.apply({
+      id: EventId.make("completed"),
+      type: "run.updated",
+      threadId,
+      occurredAt: yield* DateTime.now,
+      payload: { ...before.runs[0]!, status: "completed", completedAt: yield* DateTime.now },
+    });
+    yield* choose("same", "designer", 0);
+    assert.isTrue(Result.isFailure(yield* choose("missing", "missing", 0).pipe(Effect.result)));
+    yield* choose("switch", "writer", 0);
+    assert.equal((yield* projections.getThreadShell(threadId))?.coworkerId, "writer");
+    yield* choose("clear", null, 1);
+    yield* choose("back", "designer", 2);
+    assert.isTrue(Result.isFailure(yield* choose("stale", null, 0).pipe(Effect.result)));
+    yield* choose("detach", null, 3);
+    const shell = yield* projections.getThreadShell(threadId);
+    assert.equal(shell?.coworkerRevision, 4);
+    assert.isUndefined(shell?.coworkerId);
+    assert.isNull(shell?.activeProviderThreadId);
+    yield* send("continue");
+    const after = yield* projections.getThreadProjection(threadId);
+    assert.notEqual(after.runs[1]?.providerThreadId, before.runs[0]?.providerThreadId);
+    assert.include(JSON.stringify(after.contextHandoffs), "choose blue");
+  }).pipe(Effect.scoped, Effect.provide(Layer.merge(layerTest, NodeServices.layer))),
 );
 
 it.effect("a change to a thread's tool overrides waits for its work and replaces its session", () =>

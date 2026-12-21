@@ -99,6 +99,7 @@ export interface DeleteProjectInput extends CommandMetadata {
 }
 
 export interface CreateThreadInput extends CommandMetadata {
+  readonly coworkerId?: string;
   readonly threadId: ThreadId;
   readonly projectId: ProjectId;
   readonly title: string;
@@ -187,6 +188,7 @@ export interface SetThreadGroupInput extends ThreadCommandInput {
 
 interface StartThreadBootstrap {
   readonly createThread?: {
+    readonly coworkerId?: string;
     readonly projectId: ProjectId;
     readonly title: string;
     readonly modelSelection: ModelSelection;
@@ -578,6 +580,7 @@ export const createThread = Effect.fn("EnvironmentCommands.createThread")(functi
 ) {
   return yield* dispatch({
     type: "thread.create",
+    ...(input.coworkerId === undefined ? {} : { coworkerId: input.coworkerId }),
     commandId: yield* allocateCommandId(input),
     createdBy: "user",
     creationSource: input.creationSource ?? "web",
@@ -850,6 +853,21 @@ export const setThreadInteractionMode = Effect.fn("EnvironmentCommands.setThread
   },
 );
 
+export const setThreadCoworker = Effect.fn("EnvironmentCommands.setThreadCoworker")(function* (
+  input: ThreadCommandInput & {
+    readonly coworkerId: string | null;
+    readonly expectedRevision: number;
+  },
+) {
+  return yield* dispatch({
+    type: "thread.coworker.set",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    coworkerId: input.coworkerId,
+    expectedRevision: input.expectedRevision,
+  });
+});
+
 export const setThreadToolOverrides = Effect.fn("EnvironmentCommands.setThreadToolOverrides")(
   function* (input: SetThreadToolOverridesInput) {
     return yield* dispatch({
@@ -944,6 +962,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       runtimeMode: input.runtimeMode,
       interactionMode: input.interactionMode,
       workspaceStrategy,
+      ...(bootstrap?.coworkerId === undefined ? {} : { coworkerId: bootstrap.coworkerId }),
       ...(bootstrap?.group === undefined ? {} : { group: bootstrap.group }),
       initialMessage: {
         messageId: input.message.messageId,

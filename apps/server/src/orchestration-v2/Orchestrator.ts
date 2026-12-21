@@ -1,3 +1,4 @@
+import { loadCoworker } from "../coworkers/catalog.ts";
 import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
 
 import type {
@@ -101,7 +102,7 @@ import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { countProjectMonogramGraphemes } from "@t3tools/shared/projectMonogram";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
-import { modelSwitchSince } from "./modelSwitch.ts";
+import { isShownUserMessageItem, modelSwitchSince } from "./modelSwitch.ts";
 import {
   contextBoundaryOrdinal,
   isScheduledFreshRun,
@@ -780,6 +781,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.active.reorder":
     case "thread.tag.set":
     case "thread.group.set":
+    case "thread.coworker.set":
     case "thread.tool-overrides.set":
     case "thread.visit":
     case "thread.mark-unread":
@@ -1785,9 +1787,16 @@ function dispatchProviderThread(
   message: Pick<OrchestrationV2ConversationMessage, "notification" | "delegatedCompletion">,
   freshContext: boolean,
 ): OrchestrationV2ProviderThread | undefined {
+  const boundary = projection.thread.coworkerBoundaryOrdinal ?? 0;
+  const eligible = (candidate: OrchestrationV2ProviderThread | undefined) =>
+    candidate !== undefined && !providerThreadPredatesBoundary(candidate, boundary)
+      ? candidate
+      : undefined;
   if (freshContext || message.notification !== undefined) {
-    return projection.providerThreads.find(
-      (candidate) => candidate.id === projection.thread.activeProviderThreadId,
+    return eligible(
+      projection.providerThreads.find(
+        (candidate) => candidate.id === projection.thread.activeProviderThreadId,
+      ),
     );
   }
   const parentRunId = message.delegatedCompletion?.parentRunId;
@@ -1800,8 +1809,8 @@ function dispatchProviderThread(
   );
   return parentProviderThread !== undefined &&
     !providerThreadPredatesBoundary(parentProviderThread, contextBoundaryOrdinal(projection))
-    ? parentProviderThread
-    : conversationProviderThread(projection);
+    ? eligible(parentProviderThread)
+    : eligible(conversationProviderThread(projection));
 }
 
 /** Threads with no started run (imported, or reserved by another queued run) never cross it. */
@@ -1846,7 +1855,10 @@ function rootProviderThreadsForProvider(
   providerInstanceId: ModelSelection["instanceId"],
   retiredByCompaction: ReadonlySet<ProviderThreadId>,
 ): ReadonlyArray<OrchestrationV2ProviderThread> {
-  const boundary = contextBoundaryOrdinal(projection);
+  const boundary = Math.max(
+    contextBoundaryOrdinal(projection),
+    projection.thread.coworkerBoundaryOrdinal ?? 0,
+  );
   return projection.providerThreads
     .filter(
       (providerThread) =>
@@ -4673,6 +4685,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       nativeThreadId: ref.nativeId,
     });
 
+  const validateCoworker = (id: string) =>
+    Effect.tryPromise({
+      try: () => loadCoworker(id),
+      catch: (error) => (error instanceof Error ? error.message : "Unable to load coworker."),
+    });
+
   const dispatchThreadCreate = Effect.fn("orchestrationV2.dispatch.threadCreate")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "thread.create" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -4684,6 +4702,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       "orchestration_v2.driver": command.modelSelection.instanceId,
     });
 
+    if (command.coworkerId !== undefined)
+      yield* validateCoworker(command.coworkerId).pipe(mapDispatchError(command));
     // Tombstones reserve their ids too; recreating one would overwrite its history.
     const existing = yield* findThread(command.threadId);
     if (existing !== null) {
@@ -4714,6 +4734,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       interactionMode: command.interactionMode,
       branch: command.branch,
       worktreePath: command.worktreePath,
+      ...(command.coworkerId === undefined ? {} : { coworkerId: command.coworkerId }),
       ...(command.toolOverrides === undefined ? {} : { toolOverrides: command.toolOverrides }),
       ...(group === undefined ? {} : { group }),
       activeProviderThreadId: null,
@@ -5090,6 +5111,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.pin.reorder"
           | "thread.tag.set"
           | "thread.group.set"
+          | "thread.coworker.set"
           | "thread.tool-overrides.set"
           | "thread.active.reorder"
           | "thread.mark-unread"
@@ -5539,7 +5561,42 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const toolOverridesChanged =
       command.type === "thread.tool-overrides.set" &&
       !threadToolOverridesEqual(command.toolOverrides, thread.toolOverrides);
+    const coworkerChanged = command.type === "thread.coworker.set";
+    let coworkerBoundaryOrdinal: number | undefined;
+    if (coworkerChanged) {
+      const reject = (cause: string) =>
+        new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause,
+        });
+      if (command.expectedRevision !== (thread.coworkerRevision ?? 0))
+        return yield* reject("Coworker changed on another client. Refresh and try again.");
+      if ((thread.coworkerId ?? null) === command.coworkerId) return;
+      if (isDelegatedAppThread(thread))
+        return yield* reject("Delegated tasks have a fixed coworker.");
+      if (thread.handoff != null && thread.handoff.state !== "failed")
+        return yield* reject("Finish moving this thread before changing coworkers.");
+      const records = yield* loadProjectionForCommand(
+        command,
+        ["runs", "runtimeRequests", "subagents"],
+        { omitSettledSubagents: true, runtimeRequestStatuses: ["pending"] },
+      );
+      if (
+        threadHasUnfinishedWork(records) ||
+        records.subagents.some(
+          (task) => task.origin === "app_owned" || isOrchestrationV2WorkActive(task.status),
+        )
+      )
+        return yield* reject(
+          "Finish queued work, approvals and delegated tasks before changing coworkers.",
+        );
+      if (command.coworkerId !== null)
+        yield* validateCoworker(command.coworkerId).pipe(mapDispatchError(command));
+      coworkerBoundaryOrdinal = nextRunOrdinal(records);
+    }
     const needsProviderState =
+      coworkerChanged ||
       toolOverridesChanged ||
       command.type === "thread.runtime-mode.set" ||
       command.type === "thread.model-selection.set" ||
@@ -5602,7 +5659,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   (session) => !session.capabilities.sessions.supportsRuntimeModeSwitchInSession,
                 )
                 .map((session) => session.id)
-            : toolOverridesChanged
+            : toolOverridesChanged || coworkerChanged
               ? (providerContext?.providerSessions ?? []).map((session) => session.id)
               : (providerSwitchPlan?.releaseProviderSessionIds ?? []),
     );
@@ -5953,6 +6010,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             activeOrderKey: command.orderKey,
             activeOrderAt: now,
             updatedAt: thread.updatedAt,
+          };
+        }
+        case "thread.coworker.set": {
+          const { coworkerId: _previous, ...rest } = thread;
+          return {
+            ...rest,
+            ...(command.coworkerId === null ? {} : { coworkerId: command.coworkerId }),
+            coworkerRevision: command.expectedRevision + 1,
+            coworkerBoundaryOrdinal,
+            activeProviderThreadId: null,
+            updatedAt: now,
           };
         }
         case "thread.tool-overrides.set":
@@ -6521,6 +6589,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         // Like a tag, a group is organization and not activity. Older clients decode this event.
         case "thread.group.set":
           return "thread.tags-updated" as const;
+        case "thread.coworker.set":
+          return "thread.metadata-updated" as const;
         case "thread.tool-overrides.set":
           return "thread.tool-overrides-updated" as const;
         case "thread.mark-unread":
@@ -6772,6 +6842,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     if (liveSessions.length > 0) {
+      const detachReason =
+        command.type === "thread.archive"
+          ? "Thread archived."
+          : command.type === "thread.settle"
+            ? "Thread settled."
+            : workspaceSessionsDetach
+              ? "Workspace changed."
+              : command.type === "thread.runtime-mode.set"
+                ? "Runtime mode changed."
+                : coworkerChanged
+                  ? "Coworker changed."
+                  : command.type === "thread.tool-overrides.set"
+                    ? "Tools changed."
+                    : "Provider or model selection changed.";
       yield* Effect.forEach(
         liveSessions,
         (session) =>
@@ -6797,18 +6881,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               payload: {
                 providerSessionId: session.id,
                 detachedAt: now,
-                reason:
-                  command.type === "thread.archive"
-                    ? "Thread archived."
-                    : command.type === "thread.settle"
-                      ? "Thread settled."
-                      : workspaceSessionsDetach
-                        ? "Workspace changed."
-                        : command.type === "thread.runtime-mode.set"
-                          ? "Runtime mode changed."
-                          : command.type === "thread.tool-overrides.set"
-                            ? "Tools changed."
-                            : "Provider or model selection changed.",
+                reason: detachReason,
               },
             });
             const pendingEffect = {
@@ -6818,20 +6891,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               request: {
                 type: "provider-session.detach",
                 providerSessionId: session.id,
-                detail:
-                  command.type === "thread.archive"
-                    ? "Thread archived."
-                    : command.type === "thread.settle"
-                      ? "Thread settled."
-                      : workspaceSessionsDetach
-                        ? "Workspace changed."
-                        : command.type === "thread.runtime-mode.set"
-                          ? "Runtime mode changed."
-                          : command.type === "thread.tool-overrides.set"
-                            ? "Tools changed."
-                            : "Provider or model selection changed.",
+                detail: detachReason,
                 // Terminal detaches revoke MCP credentials; reattachments need other detach reasons to preserve them.
-                ...(command.type === "thread.archive" ? { revokeMcpCredential: true } : {}),
+                ...(command.type === "thread.archive" || coworkerChanged
+                  ? { revokeMcpCredential: true }
+                  : {}),
               },
             } satisfies PendingOrchestrationEffectV2;
             yield* Ref.update(effects, (existing) => [...existing, pendingEffect]);
@@ -9697,6 +9761,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       projection.thread.historyOrigin === "v1_import" && contextBoundary === 0
         ? yield* readHandoffItems(command.threadId, [null])
         : [];
+    // A new profile requires a portable handoff even when staying with the same provider.
+    const coworkerHandoff =
+      !freshContext &&
+      activeProviderThread === undefined &&
+      projection.thread.coworkerBoundaryOrdinal !== undefined &&
+      latestHandoffRun !== undefined;
     const isProviderSwitch =
       activeProviderThread !== undefined &&
       activeProviderThread.providerInstanceId !== modelSelection.instanceId;
@@ -9756,7 +9826,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       pendingForkTransfer === undefined &&
       pendingMergeBackTransfer === undefined &&
-      (!isProviderSwitch || freshContext)
+      ((!isProviderSwitch && !coworkerHandoff) || freshContext)
     ) {
       const reusableProviderThread = freshContext ? undefined : activeProviderThread;
       const adapter = yield* providerAdapters.get(modelSelection.instanceId).pipe(
@@ -10285,6 +10355,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               sameProvider:
                 pendingForkTransfer.sourceProviderInstanceId === modelSelection.instanceId,
               hasStrongNativeSource:
+                sourceProjection?.thread.coworkerId === projection.thread.coworkerId &&
+                (sourceProjection?.thread.coworkerBoundaryOrdinal ?? 0) <= sourceRun.ordinal &&
                 sourceProviderThread?.nativeThreadRef?.strength === "strong" &&
                 !sourceSessionLostForkHistory,
               hasNativeTurnBoundary: sourceProviderTurn?.nativeTurnRef != null,
@@ -10441,7 +10513,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? undefined
         : lastDeliveredRunForProviderThread(projection, targetProviderThread.id);
     const providerSwitchCoveredRuns =
-      !isProviderSwitch || canResumeAcrossInstances || latestHandoffRun === undefined
+      (!isProviderSwitch && !coworkerHandoff) ||
+      canResumeAcrossInstances ||
+      latestHandoffRun === undefined
         ? []
         : projection.runs.filter(
             (run) =>
@@ -10537,7 +10611,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               strategy: providerSwitchNeedsFullContext
                 ? "full_thread_summary"
                 : "delta_since_target_last_seen",
-              items: providerSwitchItems,
+              items: coworkerHandoff
+                ? providerSwitchItems.filter(
+                    (item) =>
+                      !("skipped" in item) &&
+                      (isShownUserMessageItem(item) || item.type === "assistant_message"),
+                  )
+                : providerSwitchItems,
               runs: projection.runs,
               createdAt: now,
             })
@@ -11316,6 +11396,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
 
       const now = command.createdAt ?? (yield* DateTime.now);
+      if (command.coworkerId !== undefined) {
+        if (isDelegatedAppThread(parentProjection.thread))
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "Delegated tasks cannot assign coworkers.",
+          });
+        yield* validateCoworker(command.coworkerId).pipe(mapDispatchError(command));
+      }
       const taskNodeId = idAllocator.derive.delegatedTaskNode({
         commandId: command.commandId,
       });
@@ -11349,6 +11438,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }),
         runtimeMode: command.runtimeMode,
         interactionMode: command.interactionMode,
+        ...(command.coworkerId === undefined ? {} : { coworkerId: command.coworkerId }),
         ...(command.workspaceStrategy === undefined ? {} : { branch: null, worktreePath: null }),
       };
       const task: OrchestrationV2Subagent = {
@@ -18550,6 +18640,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.active.reorder":
       case "thread.tag.set":
       case "thread.group.set":
+      case "thread.coworker.set":
       case "thread.tool-overrides.set":
       case "thread.mark-unread":
       case "thread.pull-request.link":
@@ -19081,6 +19172,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           // Closing a share again, or after it ended, is not an error.
           command.type === "thread.guest-share.close" ||
           command.type === "queued-run.reorder" ||
+          command.type === "thread.coworker.set" ||
           // A group the thread already has changes nothing; a launch claims its command id this way.
           command.type === "thread.group.set" ||
           (command.type === "thread.delete" && command.onlyIfUnused === true),

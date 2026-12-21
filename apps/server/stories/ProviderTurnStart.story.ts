@@ -1,3 +1,4 @@
+import { vi } from "vite-plus/test";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderInstanceId, type ThreadId } from "@t3tools/contracts";
@@ -12,6 +13,57 @@ describe("Spec: Provider turn startup", () => {
     name: "provider-turn-start",
     providers: { codex: { supportsResumeTurn: true } },
   });
+
+  it.effect("supplies only the selected profile without adding it to the transcript", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped();
+      vi.stubEnv("T3_COWORKERS_DIR", root);
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          vi.unstubAllEnvs();
+        }),
+      );
+      yield* fs.writeFileString(root + "/AGENTS.md", "Shared guidance");
+      for (const role of ["designer", "writer"]) {
+        yield* fs.makeDirectory(root + "/" + role);
+        yield* fs.writeFileString(root + "/" + role + "/AGENTS.md", role + " guidance");
+      }
+      yield* fs.writeFileString(root + "/designer/MEMORY.md", "Remember indigo");
+      const retired = yield* fs.makeTempDirectoryScoped();
+      const chat = Thread.ref("profile");
+      const plain = Thread.ref("plain");
+      yield* story(
+        Story.when(Thread.create(plain)),
+        Story.when(Thread.send(plain, "hello")),
+        Story.call(Provider.startTurn, { threadId: plain, appContextText: /^$/ }),
+        Story.succeed(Provider.startTurn),
+        Story.emit(Provider.turnRunning(plain)),
+        Story.emit(Provider.turnCompleted(plain)),
+        Story.when(Thread.create(chat, { coworkerId: "designer" })),
+        Story.when(Thread.send(chat, "hello")),
+        Story.call(Provider.startTurn, {
+          threadId: chat,
+          text: "hello",
+          appContextText:
+            /^(?!.*writer guidance).*Shared guidance.*designer guidance.*Remember indigo/s,
+        }),
+        Story.succeed(Provider.startTurn),
+        Story.emit(Provider.turnRunning(chat)),
+        Story.emit(Provider.turnCompleted(chat)),
+        Story.projection(chat, (snapshot) => {
+          assert.notInclude(JSON.stringify(snapshot), "Remember indigo");
+          vi.stubEnv("T3_COWORKERS_DIR", retired);
+        }),
+        Story.when(Thread.send(chat, "continue")),
+        Story.runs(chat, ["completed", "failed"]),
+        Story.projection(chat, ({ turnItems }) => {
+          const error = turnItems.findLast((item) => item.type === "error");
+          assert.include(error?.failure?.message ?? "", "Coworker unavailable");
+        }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 
   it.effect.each([true, false])(
     "continues the original request with native acceptance = %s",

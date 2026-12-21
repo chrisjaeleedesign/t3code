@@ -13865,6 +13865,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 ),
               ),
           ),
+          supportsAppContext: true,
           startTurn,
           ...(compactsContext
             ? {

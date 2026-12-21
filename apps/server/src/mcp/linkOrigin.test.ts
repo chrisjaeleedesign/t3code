@@ -23,6 +23,9 @@ import {
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { makeSubagentChildThread } from "@t3tools/provider-core/server/subagentProjection";
+import { vi } from "vite-plus/test";
+import * as Path from "effect/Path";
+import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -186,7 +189,26 @@ const makeTestLayer = () => {
     }),
   );
   return Layer.mergeAll(
-    McpHttpServer.layerOrchestratorToolkit,
+    McpHttpServer.layerOrchestratorToolkit.pipe(
+      Layer.provide(ProviderAdapterRegistry.layerFromAdapters([adapter])),
+      Layer.provide(
+        ProviderRegistryMock.layer([
+          {
+            instanceId,
+            driver: adapter.driver,
+            enabled: true,
+            installed: true,
+            version: "test",
+            status: "ready",
+            auth: { status: "authenticated" },
+            checkedAt: "2026-10-18T00:00:00.000Z",
+            models: [{ slug: "gpt-5", name: "gpt-5", isCustom: false, capabilities: null }],
+            slashCommands: [],
+            skills: [],
+          },
+        ]),
+      ),
+    ),
     McpHttpServer.layerThreadToolkit,
     McpHttpServer.layerProjectRegistration,
   ).pipe(
@@ -460,6 +482,124 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       const read = yield* call(laptop, "t3_thread_read", { threadId: users });
       assert.equal(read.isError, false);
     }),
+  );
+
+  it.effect(
+    "delegates a coworker in the caller's checkout and scopes notebook access to each role",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const parent = ThreadId.make("thread:local-parent");
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-role-" });
+        vi.stubEnv("T3_COWORKERS_DIR", root);
+        yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
+        for (const id of ["writer", "designer"]) {
+          yield* fs.makeDirectory(path.join(root, id));
+          yield* fs.writeFileString(
+            path.join(root, id, "AGENTS.md"),
+            "# " + id + "\n\nReview checkout.",
+          );
+        }
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("create:local-parent"),
+          threadId: parent,
+          projectId,
+          coworkerId: "writer",
+          title: "Design checkout",
+          modelSelection: { instanceId, model: "gpt-5" },
+          runtimeMode: "auto",
+          interactionMode: "default",
+          branch: "checkout",
+          worktreePath: "/p/checkout",
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("start:local-parent"),
+          threadId: parent,
+          messageId: MessageId.make("message:local-parent"),
+          text: "Check the copy.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+        const scope: McpInvocationContext.McpInvocationScope = {
+          environmentId: boxEnvironmentId,
+          requestNamespace: "session:local-parent",
+          thread: {
+            threadId: parent,
+            providerSessionId: "session",
+            providerInstanceId: instanceId,
+          },
+          client: undefined,
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 0,
+        };
+        const available = yield* call(scope, "orchestrator_capabilities", {});
+        assert.equal(available.isError, false, JSON.stringify(available.content));
+        assert.deepEqual((available.structuredContent as { coworkers: unknown }).coworkers, [
+          { id: "designer", name: "designer", description: "Review checkout." },
+          { id: "writer", name: "writer", description: "Review checkout." },
+        ]);
+        const input = { task: "Review layout", coworker: "designer", clientRequestId: "design" };
+        const delegate = (args: Record<string, unknown>) =>
+          Effect.gen(function* () {
+            const result = yield* call(scope, "delegate_task", args);
+            assert.equal(result.isError, false, JSON.stringify(result.content));
+            const childId = (result.structuredContent as { childThreadId: ThreadId }).childThreadId;
+            return (yield* orchestrator.getThreadProjection(childId)).thread;
+          });
+        const child = yield* delegate(input);
+        assert.equal(child.coworkerId, "designer");
+        assert.equal(child.projectId, projectId);
+        assert.equal(child.lineage.parentThreadId, parent);
+        assert.equal(child.branch, "checkout");
+        assert.equal(child.worktreePath, "/p/checkout");
+        assert.equal((yield* delegate(input)).id, child.id);
+        const helper = yield* delegate({ task: "Review copy", clientRequestId: "helper" });
+        assert.isUndefined(helper.coworkerId);
+        const childScope = (threadId: ThreadId) => ({
+          ...scope,
+          requestNamespace: "session:" + threadId,
+          thread: { ...scope.thread!, threadId },
+        });
+        const designer = childScope(child.id);
+        const nested = yield* call(designer, "delegate_task", {
+          task: "Send it back",
+          coworker: "writer",
+        });
+        assert.equal(failureCode(nested), "invalid_request", JSON.stringify(nested.content));
+        assert.include(JSON.stringify(nested.content), "parent");
+        const note = { text: "Prefer concise labels.", clientRequestId: "labels" };
+        const save = yield* call(designer, "coworker_write_note", note);
+        assert.equal(save.isError, false, JSON.stringify(save.content));
+        const resource = (save.structuredContent as { content: string }).content;
+        assert.match(resource, /^notes\//);
+        assert.deepEqual(
+          (yield* call(designer, "coworker_write_note", note)).structuredContent,
+          save.structuredContent,
+        );
+        assert.deepEqual(
+          (yield* call(designer, "coworker_read", { resource: "notes" })).structuredContent,
+          { content: resource },
+        );
+        assert.deepEqual((yield* call(designer, "coworker_read", { resource })).structuredContent, {
+          content: note.text,
+        });
+        assert.equal(
+          failureCode(yield* call(scope, "coworker_read", { resource })),
+          "invalid_request",
+        );
+        assert.equal(
+          failureCode(yield* call(childScope(helper.id), "coworker_write_note", note)),
+          "invalid_request",
+        );
+      }),
   );
 
   it.effect("thread groups reach agents only while the Labs setting is on", () =>

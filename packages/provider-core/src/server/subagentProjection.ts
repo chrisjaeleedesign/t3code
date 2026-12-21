@@ -67,6 +67,9 @@ export function makeSubagentChildThread(input: {
   // The remote parent delegated the parent thread, not its subagents.
   // Nor does a subagent take part in its parent's move, or join its group.
   const {
+    coworkerId: _coworkerId,
+    coworkerRevision: _coworkerRevision,
+    coworkerBoundaryOrdinal: _coworkerBoundaryOrdinal,
     delegatedFrom: _delegatedFrom,
     handoff: _handoff,
     group: _group,

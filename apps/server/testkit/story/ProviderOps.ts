@@ -39,6 +39,7 @@ interface ResumeTurnCallView extends CallViewBase {
 }
 
 export interface StartTurnCallView extends CallViewBase {
+  readonly appContextText?: string;
   readonly runId: RunId;
   readonly messageId: MessageId;
   readonly text: string;

@@ -1138,6 +1138,8 @@ describe("composerDraftStore project draft thread mapping", () => {
     const store = useComposerDraftStore.getState();
     store.setProjectDraftThreadId(projectRef, draftId, { threadId });
     store.setPrompt(draftId, "unsent message");
+    const coworker = { id: "designer", environmentId: TEST_ENVIRONMENT_ID };
+    store.setDraftThreadContext(draftId, { coworker });
     markPromotedDraftThreadByRef(scopeThreadRef(TEST_ENVIRONMENT_ID, threadId));
     const upload = Promise.withResolvers<void>();
     store.clearComposerContent(draftId, { keepSavedUntil: upload.promise });
@@ -1150,6 +1152,7 @@ describe("composerDraftStore project draft thread mapping", () => {
       );
 
     const duringUpload = reload();
+    expect(duringUpload.draftThreadsByThreadKey[draftId]?.coworker).toEqual(coworker);
     expect(duringUpload.draftThreadsByThreadKey[draftId]?.promotedTo).toBeNull();
     expect(duringUpload.draftsByThreadKey[draftId]?.prompt).toBe("unsent message");
 

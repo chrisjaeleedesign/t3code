@@ -653,6 +653,9 @@ export const OrchestrationV2AppThread = Schema.Struct({
   /** Absent on threads written before tags existed; read as empty. */
   tags: Schema.optional(StoredThreadTags),
   group: Schema.optional(Schema.NullOr(ThreadGroup)),
+  coworkerId: Schema.optional(TrimmedNonEmptyString),
+  coworkerBoundaryOrdinal: Schema.optional(NonNegativeInt),
+  coworkerRevision: Schema.optional(NonNegativeInt),
   /** MCP servers and skills this thread switches on or off. Absent: tools follow settings. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
   lastVisitedAt: Schema.NullOr(Schema.DateTimeUtc).pipe(
@@ -2794,6 +2797,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   /** Absent on threads written before tags existed; read as empty. */
   tags: Schema.optional(StoredThreadTags),
   group: Schema.optional(Schema.NullOr(ThreadGroup)),
+  coworkerId: Schema.optional(TrimmedNonEmptyString),
+  coworkerRevision: Schema.optional(NonNegativeInt),
   /** MCP servers and skills this thread switches on or off. Absent: tools follow settings. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
   lastVisitedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -2885,6 +2890,8 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   activeOrderAt: OrchestrationV2ThreadShell.fields.activeOrderAt,
   tags: OrchestrationV2ThreadShell.fields.tags,
   group: OrchestrationV2ThreadShell.fields.group,
+  coworkerId: OrchestrationV2ThreadShell.fields.coworkerId,
+  coworkerRevision: OrchestrationV2ThreadShell.fields.coworkerRevision,
   toolOverrides: OrchestrationV2ThreadShell.fields.toolOverrides,
   lastVisitedAt: OrchestrationV2ThreadShell.fields.lastVisitedAt,
   opens: OrchestrationV2ThreadShell.fields.opens,
@@ -3558,6 +3565,7 @@ export const OrchestrationV2Command = Schema.Union([
     interactionMode: ProviderInteractionMode,
     branch: Schema.NullOr(GitRefName),
     worktreePath: Schema.NullOr(TrimmedNonEmptyString),
+    coworkerId: Schema.optional(TrimmedNonEmptyString),
     toolOverrides: Schema.optional(ThreadToolOverrides),
     reviewPullRequest: Schema.optional(
       Schema.Struct({
@@ -3696,6 +3704,13 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     group: Schema.NullOr(ThreadGroup),
     expectedGroup: Schema.optional(Schema.NullOr(ThreadGroup)),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.coworker.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    coworkerId: Schema.NullOr(TrimmedNonEmptyString),
+    expectedRevision: NonNegativeInt,
   }),
   Schema.Struct({
     /** Replaces the thread's tool switches; the next turn starts a session with them. */
@@ -4059,6 +4074,7 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("delegated_task.request"),
+    coworkerId: Schema.optional(TrimmedNonEmptyString),
     ...OrchestrationV2CreationFields,
     commandId: CommandId,
     parentThreadId: ThreadId,
@@ -4452,6 +4468,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   stopWorkflow: "orchestration.stopWorkflow",
   forceStopThread: "orchestration.forceStopThread",
   getTurnItem: "orchestration.getTurnItem",
+  listCoworkers: "orchestration.listCoworkers",
   launchThread: "orchestration.launchThread",
   subscribeShell: "orchestration.subscribeShell",
   subscribeThread: "orchestration.subscribeThread",
@@ -4520,7 +4537,17 @@ export const OrchestrationV2ArchivedShellSnapshot = withCompactShellWire(
 );
 export type OrchestrationV2ArchivedShellSnapshot = typeof OrchestrationV2ArchivedShellSnapshot.Type;
 
+export const OrchestrationV2ListCoworkersInput = Schema.Struct({});
+export type OrchestrationV2ListCoworkersInput = typeof OrchestrationV2ListCoworkersInput.Type;
+export const OrchestrationV2ListCoworkersResult = Schema.Struct({
+  coworkers: Schema.Array(
+    Schema.Struct({ id: Schema.String, name: Schema.String, description: Schema.String }),
+  ),
+});
+export type OrchestrationV2ListCoworkersResult = typeof OrchestrationV2ListCoworkersResult.Type;
+
 export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
+  coworkerId: Schema.optional(TrimmedNonEmptyString),
   commandId: CommandId,
   creationSource: Schema.optional(OrchestrationV2CreationSource),
   threadId: Schema.optional(ThreadId),
@@ -5323,6 +5350,10 @@ export const OrchestrationV2RpcSchemas = {
   getTurnItem: {
     input: OrchestrationV2GetTurnItemInput,
     output: OrchestrationV2GetTurnItemResult,
+  },
+  listCoworkers: {
+    input: OrchestrationV2ListCoworkersInput,
+    output: OrchestrationV2ListCoworkersResult,
   },
   launchThread: {
     input: OrchestrationV2ThreadLaunchInput,

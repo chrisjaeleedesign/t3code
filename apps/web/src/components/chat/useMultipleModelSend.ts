@@ -93,6 +93,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
 
   return async ({
     threadId,
+    coworkerId,
     project,
     branch,
     selections,
@@ -107,6 +108,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     draftChangedDuringPreparation,
   }: {
     readonly threadId: ThreadId;
+    readonly coworkerId: string | undefined;
     readonly project: EnvironmentProject;
     readonly branch: string;
     readonly selections: ReadonlyArray<ModelSelection>;
@@ -170,6 +172,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
           const started = await startFanoutThread({
             retryKey: JSON.stringify([
               routeThreadKey,
+              coworkerId,
               target.selection.instanceId,
               target.selection.model,
               sendSnapshot.messageText,
@@ -198,6 +201,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
                   interactionMode: DEFAULT_INTERACTION_MODE,
                   bootstrap: {
                     createThread: {
+                      ...(coworkerId ? { coworkerId } : {}),
                       projectId: project.id,
                       title,
                       modelSelection: target.selection,

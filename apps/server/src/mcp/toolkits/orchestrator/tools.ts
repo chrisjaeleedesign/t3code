@@ -79,7 +79,7 @@ const threadMetadataDependencies = [
 
 const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
   description:
-    "List providers, models, options, and runtime modes for `delegate_task`. Short list. `search` finds others. Any catalog model works.",
+    "List coworkers, providers, models, options, and runtime modes for `delegate_task`. Short list. `search` finds others. Any catalog model works.",
   parameters: OrchestratorMcpCapabilitiesInput,
   success: OrchestratorMcpCapabilitiesResult,
   failure: OrchestratorMcpFailure,
@@ -90,6 +90,37 @@ const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true);
+
+const CoworkerReadTool = Tool.make("coworker_read", {
+  description:
+    "Read your attached coworker’s notes index (notes), note (notes/<file>) or skill (skills/<id>).",
+  parameters: Schema.Struct({ resource: TrimmedNonEmptyString }),
+  success: Schema.Struct({ content: Schema.String }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+const CoworkerWriteNoteTool = Tool.make("coworker_write_note", {
+  description:
+    "Save a new private working note for your attached coworker across projects. Use a unique clientRequestId per note and reuse on retry. Never save secrets.",
+  parameters: Schema.Struct({
+    text: TrimmedNonEmptyString,
+    clientRequestId: TrimmedNonEmptyString,
+  }),
+  success: Schema.Struct({ content: Schema.String }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 const DelegateTaskTool = Tool.make("delegate_task", {
   description:
@@ -398,6 +429,8 @@ const EnvironmentUnlinkTool = Tool.make("t3_environment_unlink", {
 
 export const OrchestratorToolkit = Toolkit.make(
   OrchestratorCapabilitiesTool,
+  CoworkerReadTool,
+  CoworkerWriteNoteTool,
   DelegateTaskTool,
   TaskStatusTool,
   TaskCancelTool,

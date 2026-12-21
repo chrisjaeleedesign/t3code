@@ -123,6 +123,7 @@ export interface ThreadLaunchInput {
   readonly modelSelection: ModelSelection;
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
+  readonly coworkerId?: string;
   readonly toolOverrides?: ThreadToolOverrides;
   /** The group a new thread starts in. */
   readonly group?: ThreadGroup;
@@ -1692,6 +1693,7 @@ const make = Effect.gen(function* () {
               ...(input.reviewPullRequest === undefined
                 ? {}
                 : { reviewPullRequest: input.reviewPullRequest }),
+              ...(input.coworkerId === undefined ? {} : { coworkerId: input.coworkerId }),
               ...(input.toolOverrides === undefined ? {} : { toolOverrides: input.toolOverrides }),
               ...(input.group === undefined ? {} : { group: input.group }),
               ...(input.importedNativeThread === undefined

@@ -589,6 +589,19 @@ export function useComposerSend(input: ComposerSendInput) {
       }
       return;
     }
+    const coworker = isLocalDraftThread ? draftThread?.coworker : undefined;
+    if (
+      coworker &&
+      (coworker.environmentId !== environmentId ||
+        !readEnvironmentPresentation(environmentId)?.serverConfig?.environment.capabilities
+          .coworkers)
+    ) {
+      setThreadError(
+        activeThread.id,
+        m(msg("Choose a coworker on this machine or select No coworker.")),
+      );
+      return;
+    }
     if (needsLoadBalancing) {
       const draft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
       toastManager.add({
@@ -1526,6 +1539,7 @@ export function useComposerSend(input: ComposerSendInput) {
         threadId: threadIdForSend,
         project: activeProject,
         branch: activeThreadBranch!,
+        coworkerId: coworker?.id,
         selections: multipleModelSelections,
         targets: multipleTargets,
         sendSnapshot,
@@ -1671,6 +1685,7 @@ export function useComposerSend(input: ComposerSendInput) {
               ...(isLocalDraftThread
                 ? {
                     createThread: {
+                      ...(coworker ? { coworkerId: coworker.id } : {}),
                       projectId: activeProject.id,
                       title,
                       modelSelection: threadCreateModelSelection,

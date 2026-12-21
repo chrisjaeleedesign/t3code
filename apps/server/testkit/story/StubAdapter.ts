@@ -226,6 +226,7 @@ export const make = (input: {
               }),
             }
           : {}),
+        supportsAppContext: true,
         startTurn: Effect.fn("Story.StubAdapter.startTurn")(function* (turn) {
           const startedAt = yield* DateTime.now;
           yield* calls.suspend("startTurn", {
@@ -233,6 +234,7 @@ export const make = (input: {
             threadId: turn.threadId,
             runId: turn.runId,
             messageId: turn.message.messageId,
+            appContextText: turn.appContext?.map((entry) => entry.text).join("\n") ?? "",
             text: turn.message.text,
             model: turn.modelSelection.model,
             cwd: turn.runtimePolicy.cwd,

@@ -1,6 +1,9 @@
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
-import type { T3McpToolSummaryAction } from "@t3tools/shared/t3McpToolPresentation";
+import {
+  resolveT3McpToolDefinition,
+  type T3McpToolSummaryAction,
+} from "@t3tools/shared/t3McpToolPresentation";
 
 export interface T3ToolSummaryCall {
   readonly input: unknown;
@@ -164,6 +167,12 @@ export function summarizeT3ToolCalls(
   });
   let label: string;
   switch (action) {
+    case "coworker_read":
+    case "coworker_write_note": {
+      const definition = resolveT3McpToolDefinition(action);
+      label = definition ? definition.labels[done ? 2 : 0] + " " + definition.labels[3] : action;
+      break;
+    }
     case "delegate": {
       const count = countEntities(entityIds("taskId"));
       label = done

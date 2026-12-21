@@ -43,7 +43,7 @@ export function SubagentTooltipContent(props: {
   elapsed?: ReactNode;
   parentThread?: Pick<OrchestrationV2ThreadShell, "projectId" | "worktreePath"> | undefined;
   childThread?:
-    | Pick<OrchestrationV2ThreadShell, "branch" | "worktreePath" | "modelSelection">
+    | Pick<OrchestrationV2ThreadShell, "branch" | "worktreePath" | "modelSelection" | "coworkerId">
     | undefined;
   parentProject?: Pick<OrchestrationProjectShell, "workspaceRoot"> | undefined;
   childProject?: Pick<OrchestrationProjectShell, "id" | "title" | "workspaceRoot"> | undefined;
@@ -133,6 +133,9 @@ export function SubagentTooltipContent(props: {
         : CircleDashedIcon;
   return (
     <ThreadHoverCard title={props.title}>
+      {props.childThread?.coworkerId ? (
+        <div className="truncate text-foreground/75">{gt`Coworker: ${{ label: props.childThread.coworkerId }}`}</div>
+      ) : null}
       <div className="flex min-w-0 items-center gap-2">
         {driver ? (
           <ProviderInstanceIcon

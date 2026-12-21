@@ -2493,6 +2493,12 @@ export function threadShellFromProjection(
     pinOrderKey: projection.thread.pinOrderKey ?? null,
     ...(projection.thread.group ? { group: projection.thread.group } : {}),
     ...(projection.thread.tags?.length ? { tags: projection.thread.tags } : {}),
+    ...(projection.thread.coworkerId === undefined
+      ? {}
+      : { coworkerId: projection.thread.coworkerId }),
+    ...(projection.thread.coworkerRevision === undefined
+      ? {}
+      : { coworkerRevision: projection.thread.coworkerRevision }),
     ...(projection.thread.toolOverrides === undefined
       ? {}
       : { toolOverrides: projection.thread.toolOverrides }),
@@ -2776,6 +2782,12 @@ function shellFromState(input: {
     pinOrderKey: input.state.thread.pinOrderKey ?? null,
     ...(input.state.thread.group ? { group: input.state.thread.group } : {}),
     ...(input.state.thread.tags?.length ? { tags: input.state.thread.tags } : {}),
+    ...(input.state.thread.coworkerId === undefined
+      ? {}
+      : { coworkerId: input.state.thread.coworkerId }),
+    ...(input.state.thread.coworkerRevision === undefined
+      ? {}
+      : { coworkerRevision: input.state.thread.coworkerRevision }),
     ...(input.state.thread.toolOverrides === undefined
       ? {}
       : { toolOverrides: input.state.thread.toolOverrides }),
@@ -5090,6 +5102,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               SELECT json_extract(payload_json, '$.modelSelection.instanceId')
               FROM orchestration_v2_projection_threads
               WHERE thread_id = ${threadId}
+                -- Changing coworkers needs the whole conversation for the first portable handoff.
+                AND COALESCE(json_extract(payload_json, '$.coworkerBoundaryOrdinal'), 0) <= latest.ordinal
             )
             -- A send can resolve to a steer or restart when there is an active run.
             AND NOT EXISTS (

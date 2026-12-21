@@ -380,6 +380,7 @@ import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
 import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
+import { CoworkerPicker } from "./chat/CoworkerPicker";
 import { ChatHeader } from "./chat/ChatHeader";
 import { useSideChat } from "./chat/useSideChat";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
@@ -4189,6 +4190,24 @@ export default function ChatView(props: ChatViewProps) {
               activeThreadEnvironmentId={activeThread.environmentId}
               activeThreadId={activeThread.id}
               isServerThread={isServerThread}
+              coworkerPicker={
+                activeThreadShell ? (
+                  <CoworkerPicker
+                    key={`${activeThread.id}:${activeThreadShell.source.coworkerRevision ?? 0}`}
+                    environmentId={activeThread.environmentId}
+                    thread={activeThreadShell.source}
+                    busy={
+                      isSendBusy ||
+                      hasQueuedTurns ||
+                      hasActiveSubagents ||
+                      activePendingApproval !== null ||
+                      pendingUserInputs.length > 0 ||
+                      (activeActivityRun !== null &&
+                        ACTIVE_RUN_STATUSES.has(activeActivityRun.status))
+                    }
+                  />
+                ) : null
+              }
               activeThreadTitle={activeThread.title}
               activeThreadLinkOrigin={
                 activeThreadShell?.linkOrigin == null
@@ -4425,6 +4444,16 @@ export default function ChatView(props: ChatViewProps) {
                           activeProjectRef={activeProjectRef}
                           activeProjectTitle={activeProject?.title ?? null}
                         />
+                        {draftId && draftThread ? (
+                          <div className="mt-2 flex justify-center text-sm empty:hidden">
+                            <CoworkerPicker
+                              key={draftId}
+                              draftId={draftId}
+                              environmentId={draftThread.environmentId}
+                              busy={isSendBusy}
+                            />
+                          </div>
+                        ) : null}
                       </div>
                     </div>
                   ) : null}

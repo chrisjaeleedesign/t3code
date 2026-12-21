@@ -1,3 +1,5 @@
+import { coworkerContext } from "../coworkers/context.ts";
+import { loadCoworker } from "../coworkers/catalog.ts";
 import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
@@ -655,6 +657,10 @@ export function routeProviderEvent(
   }
 }
 
+class CoworkerUnavailable extends Schema.TaggedError<CoworkerUnavailable>()("CoworkerUnavailable", {
+  message: Schema.String,
+}) {}
+
 export class RunExecutionStartError extends Schema.TaggedError<RunExecutionStartError>()(
   "RunExecutionStartError",
   {
@@ -668,6 +674,7 @@ export class RunExecutionStartError extends Schema.TaggedError<RunExecutionStart
   }
 }
 
+const isCoworkerUnavailable = Schema.is(CoworkerUnavailable);
 const isProviderEventStreamError = Schema.is(ProviderAdapter.ProviderAdapterEventStreamError);
 
 export class RunExecutionIngestError extends Schema.TaggedError<RunExecutionIngestError>()(
@@ -2619,7 +2626,28 @@ export const layer: Layer.Layer<
           (providerEventFiber) =>
             Effect.gen(function* () {
               yield* touchMcpCredential;
-              const appContext = yield* McpAppModelContext.forProvider(
+              const id = input.appThread.coworkerId;
+              const profile =
+                id === undefined
+                  ? Exit.succeed([])
+                  : !input.session.supportsAppContext
+                    ? Exit.fail(
+                        new CoworkerUnavailable({
+                          message:
+                            "This provider cannot load coworker context. Change provider or select No coworker.",
+                        }),
+                      )
+                    : yield* Effect.exit(
+                        Effect.tryPromise({
+                          try: async () => coworkerContext(id, await loadCoworker(id)),
+                          catch: () =>
+                            new CoworkerUnavailable({
+                              message:
+                                "Coworker unavailable. Restore the profile, choose a different coworker or select No coworker.",
+                            }),
+                        }),
+                      );
+              const notes = yield* McpAppModelContext.forProvider(
                 mcpAppModelContext,
                 input.run.threadId,
               );
@@ -2630,13 +2658,15 @@ export const layer: Layer.Layer<
                   ? Exit.succeed(true)
                   : yield* Effect.exit(input.shouldStartProviderTurn());
               if (Exit.isSuccess(shouldStart) && !shouldStart.value) return null;
-              return { providerEventFiber, appContext, shouldStart };
+              return { providerEventFiber, notes, profile, shouldStart };
             }),
           (fiber, exit) =>
             Exit.isFailure(exit) || exit.value === null ? Fiber.interrupt(fiber) : Effect.void,
         );
         if (prepared === null) return;
-        const { providerEventFiber, appContext, shouldStart } = prepared;
+        const { providerEventFiber, notes, profile, shouldStart } = prepared;
+        const appContext = Exit.isSuccess(profile) ? [...profile.value, ...notes] : notes;
+        const profileFailure = Exit.isFailure(profile) ? Cause.squash(profile.cause) : undefined;
         const turnInput = {
           appThread: input.appThread,
           threadId: input.run.threadId,
@@ -2712,7 +2742,7 @@ export const layer: Layer.Layer<
                             ),
                     ),
                   );
-        yield* Effect.andThen(shouldStart, startTurn).pipe(
+        yield* Effect.andThen(shouldStart, Effect.andThen(profile, startTurn)).pipe(
           Effect.tap(() => launches.accepted(input.attempt.id)),
           // Wait for acceptance so abandoned startup cannot leave a refresher
           // on the already-detached ingestion fiber.
@@ -2749,6 +2779,9 @@ export const layer: Layer.Layer<
                           terminal: makeFailedTerminalEvent(
                             makeProviderFailure({
                               cause: Cause.squash(cause),
+                              message: isCoworkerUnavailable(profileFailure)
+                                ? profileFailure.message
+                                : undefined,
                               class: Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
                             }),
                             latestItemOrdinal + 1,

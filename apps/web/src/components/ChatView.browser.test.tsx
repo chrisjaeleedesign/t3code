@@ -145,8 +145,57 @@ it("a new draft does not load its reserved thread before the server lists it", a
   expect(threadRequests).toEqual([]);
 });
 
+function answerCoworkers() {
+  return answerRpc(ORCHESTRATION_V2_WS_METHODS.listCoworkers, () =>
+    Effect.succeed({
+      coworkers: [
+        {
+          id: "designer",
+          name: "Designer",
+          description: "Design interfaces and review user flows.",
+        },
+        { id: "engineer", name: "Software Engineer", description: "Build and test software." },
+        { id: "writer", name: "Writer", description: "Write and edit content." },
+      ],
+    }),
+  );
+}
+
+it("clearing a coworker uses the revision shown in the thread header", async () => {
+  const thread = {
+    ...threadWithHistory("assigned", 1),
+    coworkerId: "designer",
+    coworkerRevision: 5,
+  };
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true, coworkers: true });
+  using _coworkers = answerCoworkers();
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await userEvent.click(page.getByRole("combobox", { name: "Coworker: Designer" }));
+  await expect.element(page.getByText("No coworker", { exact: true }).first()).toBeVisible();
+  await userEvent.click(page.getByText("No coworker", { exact: true }).first());
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "thread.coworker.set",
+        threadId: thread.id,
+        coworkerId: null,
+        expectedRevision: 5,
+      }),
+    ),
+  );
+});
+
 it("a first New worktree send reaches launch while Git status is pending", async () => {
-  using _environment = installFakeEnvironment([]);
+  using _environment = installFakeEnvironment([], { coworkers: true });
+  using _coworkers = answerCoworkers();
   using _refs = answerRpc(WS_METHODS.vcsListRefs, () =>
     Effect.succeed({
       refs: [],
@@ -183,9 +232,14 @@ it("a first New worktree send reaches launch while Git status is pending", async
   await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
   await userEvent.click(editor);
   await insertText("Start without waiting for status");
+  await userEvent.click(page.getByRole("combobox", { name: "Coworker: No coworker" }));
+  await expect.element(page.getByText("Designer", { exact: true }).first()).toBeVisible();
+  await userEvent.click(page.getByText("Designer", { exact: true }).first());
+  await userEvent.click(editor);
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() => expect(launch.calls).toHaveLength(1));
   expect(launch.calls[0]?.workspaceStrategy).toEqual({ type: "worktree" });
+  expect(launch.calls[0]?.coworkerId).toBe("designer");
   const projectCheck = page.getByText("Check project and base branch", { exact: true }).first();
   await expect.element(projectCheck).toBeVisible();
   const setup = page.getByRole("region", { name: "Worktree setup" });

@@ -1,3 +1,4 @@
+import { listCoworkers } from "./coworkers/catalog.ts";
 import {
   AgentToolsListError,
   GitCommandError,
@@ -3742,6 +3743,15 @@ const layerWsRpc = (
                   }),
               ),
             ),
+          [ORCHESTRATION_V2_WS_METHODS.listCoworkers]: () =>
+            Effect.tryPromise({
+              try: async () => ({ coworkers: await listCoworkers() }),
+              catch: (cause) =>
+                new OrchestrationV2GetShellSnapshotError({
+                  message: "Failed to list coworkers",
+                  cause,
+                }),
+            }),
           [ORCHESTRATION_V2_WS_METHODS.getWorktreeThreadIds]: (input) =>
             taskFolders.worktreeThreadIds(input.worktreePath).pipe(
               Effect.map((threadIds) => ({ threadIds })),
@@ -3775,6 +3785,7 @@ const layerWsRpc = (
                         workspaceStrategy,
                       });
                       return yield* ThreadMessageIntake.launchThread({
+                        ...(input.coworkerId === undefined ? {} : { coworkerId: input.coworkerId }),
                         ...(projectCheckStartedAt && { projectCheckStartedAt }),
                         commandId: input.commandId,
                         ...(input.threadId === undefined ? {} : { threadId: input.threadId }),

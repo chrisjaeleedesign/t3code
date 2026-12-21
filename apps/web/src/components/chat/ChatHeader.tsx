@@ -22,6 +22,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type ReactNode,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from "react";
@@ -56,6 +57,7 @@ import { GuestShareIndicator } from "./GuestShareControls";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 interface ChatHeaderProps {
+  coworkerPicker?: ReactNode;
   activeThreadEnvironmentId: EnvironmentId;
   activeThreadId: ThreadId;
   activeThreadTitle: string;
@@ -82,6 +84,7 @@ function resolveRenameCommit(input: {
 }
 
 export const ChatHeader = memo(function ChatHeader({
+  coworkerPicker,
   activeThreadEnvironmentId,
   activeThreadId,
   activeThreadTitle,
@@ -337,6 +340,9 @@ export const ChatHeader = memo(function ChatHeader({
                   {projectLabel}
                 </SharedTooltipTrigger>
               )}
+            </WorkspaceBreadcrumbItem>
+            <WorkspaceBreadcrumbItem className="shrink empty:hidden">
+              {coworkerPicker}
             </WorkspaceBreadcrumbItem>
             <WorkspaceBreadcrumbSeparator>
               <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
